@@ -1,0 +1,26 @@
+[package]
+name = "text-expander-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+required-features = ["bindgen"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+text-expander-engine = { path = "../engine" }
+text-expander-storage = { path = "../storage" }
+text-expander-sync = { path = "../sync" }
+thiserror = { workspace = true }
+uniffi = { workspace = true }
+uuid = { workspace = true }

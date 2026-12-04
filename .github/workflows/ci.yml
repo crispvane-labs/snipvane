@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  compliance-and-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust stable toolchain with wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Run zero-PII, OAuth scope, MV3, and file-size audit
+        run: python3 compliance/scripts/audit_pii_and_size.py
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy across workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Check ChromeOS/Cross-Browser/PWA Wasm target compilation
+        run: cargo check -p text-expander-wasm --target wasm32-unknown-unknown
+
+      - name: Setup Node.js for Web PWA unit tests
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Run Universal Snippet Vault Web PWA unit tests
+        run: node --test apps/web-pwa/tests/pwa.test.mjs
+
+      - name: Run Cross-Browser MV3 Extension unit tests & syntax check
+        run: |
+          node --check apps/browser-extension/src/content-script.js
+          node --test apps/browser-extension/tests/extension.test.mjs
+          python3 apps/browser-extension/scripts/package_cws_zip.py --dry-run
+
+      - name: Build Rust Wasm and verify ChromeOS MV3 IME package
+        run: |
+          cargo build -p text-expander-wasm --target wasm32-unknown-unknown --release
+          node --test drivers/chromeos-ime/tests/chromeos-ime.test.mjs
+          node --test apps/chromeos/tests/chromeos.test.mjs
+          python3 apps/chromeos/scripts/package_chromeos_zip.py --dry-run
+          python3 apps/chromeos/scripts/package_chromeos_zip.py \
+            --wasm-binary target/wasm32-unknown-unknown/release/text_expander_wasm.wasm \
+            --unpacked-dir apps/chromeos/dist/unpacked
+          ./compliance/scripts/verify_ohos_and_wasm.sh apps/chromeos/dist/unpacked
+
+      - name: Verify Android 16KB config, manifest & Play Store compliance
+        run: |
+          bash -n apps/android/scripts/build_rust_android_16kb.sh
+          python3 apps/android/scripts/verify_android_project.py
+
+      - name: Validate Apple XCFramework script syntax
+        run: bash -n apps/apple/scripts/build_rust_apple_xcframework.sh
+
+      - name: Verify HarmonyOS StageModel, zero-AOSP/GMS & NDK scripts
+        run: |
+          bash -n drivers/harmonyos-ime/scripts/build_rust_ohos.sh
+          python3 apps/harmonyos/scripts/verify_harmonyos_project.py
+
+  cross-os-tests:
+    needs: compliance-and-wasm
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run workspace unit & sync integration tests
+        run: cargo test --workspace
+
+      - name: Run Apple SwiftPM Core & UI tests on macOS
+        if: runner.os == 'macOS'
+        run: swift test --package-path apps/apple --scratch-path /tmp/txp-apple-build
+
+      - name: Verify C++17 <-> Rust C ABI HarmonyOS bridge on Linux & macOS
+        if: runner.os != 'Windows'
+        run: |
+          cargo build -p text-expander-ffi
+          clang++ -std=c++17 -Wall -Wextra -Werror \
+            -Icore/ffi/include -Idrivers/harmonyos-ime/cpp \
+            drivers/harmonyos-ime/cpp/txp_core_bridge.cpp \
+            drivers/harmonyos-ime/cpp/test_c_abi_bridge.cpp \
+            -Ltarget/debug -ltext_expander_ffi -Wl,-rpath,"$PWD/target/debug" \
+            -o /tmp/txp_c_abi_test
+          /tmp/txp_c_abi_test

@@ -1,0 +1,20 @@
+[package]
+name = "text-expander-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+argon2 = { workspace = true, features = ["alloc", "password-hash", "rand"] }
+base64 = { workspace = true }
+chacha20poly1305 = { workspace = true, features = ["alloc", "getrandom"] }
+rand = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+text-expander-engine = { path = "../engine" }
+text-expander-storage = { path = "../storage" }
+thiserror = { workspace = true }
+ureq = { workspace = true }
+uuid = { workspace = true }
+zeroize = { workspace = true }

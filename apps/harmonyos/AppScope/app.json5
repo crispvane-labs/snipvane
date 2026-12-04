@@ -1,0 +1,9 @@
+{
+  "app": {
+    "bundleName": "dev.textexpander.ohos",
+    "vendor": "textexpander",
+    "versionCode": 1000000,
+    "versionName": "0.1.0",
+    "label": "Text Expander"
+  }
+}

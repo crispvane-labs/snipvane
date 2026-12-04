@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "Text Expander — Snippet Vault",
+  "version": "0.1.0",
+  "description": "Expand text triggers locally with password-field protection and optional end-to-end encrypted Google Drive appDataFolder sync.",
+  "incognito": "split",
+  "permissions": [
+    "storage",
+    "identity",
+    "activeTab",
+    "scripting"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*"
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Text Expander — Snippet Vault",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "options_page": "options.html",
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "{9e4a1f62-7d83-4c2b-9f18-52a6b1d4e701}",
+      "strict_min_version": "121.0"
+    }
+  }
+}

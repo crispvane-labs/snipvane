@@ -1,0 +1,17 @@
+[package]
+name = "text-expander-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["sqlite"]
+sqlite = ["dep:rusqlite"]
+
+[dependencies]
+rusqlite = { workspace = true, optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+text-expander-engine = { path = "../engine" }
+thiserror = { workspace = true }
+uuid = { workspace = true }

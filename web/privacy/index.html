@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>[APP_NAME] — Privacy Policy</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --accent: #0f766e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --text: #f8fafc;
+        --muted: #cbd5e1;
+        --border: #334155;
+        --accent: #2dd4bf;
+      }
+    }
+    body {
+      margin: 0;
+      padding: 24px 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 28px 24px;
+    }
+    h1 {
+      margin-top: 0;
+      font-size: 1.65rem;
+      line-height: 1.3;
+    }
+    h2 {
+      margin-top: 24px;
+      font-size: 1.15rem;
+    }
+    p, li {
+      color: var(--muted);
+    }
+    strong {
+      color: var(--text);
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.92em;
+    }
+    .meta {
+      font-size: 0.95rem;
+      color: var(--muted);
+      margin-bottom: 18px;
+    }
+    .box {
+      border-left: 4px solid var(--accent);
+      padding: 12px 16px;
+      margin: 18px 0;
+      background: rgba(15, 118, 110, 0.08);
+      border-radius: 0 8px 8px 0;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>[APP_NAME] — Privacy Policy</h1>
+    <p class="meta">
+      <strong>Effective Date:</strong> 4 December 2026 &middot;
+      <strong>Publisher:</strong> [PUBLISHER_NAME] &middot;
+      <strong>Contact:</strong> <code>[SUPPORT_EMAIL]</code>
+    </p>
+
+    <h2>1. Local-First Architecture &amp; Zero Keystroke Logging</h2>
+    <p>
+      <strong>[APP_NAME]</strong> processes text triggers, macros, and replacement phrases
+      <strong>100% locally</strong> on your device or inside your browser (via native Rust,
+      UniFFI/C-ABI libraries, compiled WebAssembly, or our deterministic local runtime fallback).
+    </p>
+    <div class="box">
+      <strong>Volatile 64-grapheme buffer:</strong> Typed characters stay strictly in a bounded
+      64-grapheme volatile memory buffer (<code>Zeroize</code> on clear or drop). Keystrokes are
+      never written to disk, never uploaded to Google Drive, and never transmitted to any developer
+      server.
+    </div>
+    <ul>
+      <li><strong>No Developer Backend:</strong> The publisher operates zero backend servers collecting user snippets, keystrokes, analytics, or crash telemetry.</li>
+      <li><strong>Zero Ads or Behavioral Tracking:</strong> No third-party ad SDKs, behavioral trackers, or remotely hosted executable scripts are included.</li>
+    </ul>
+
+    <h2>2. Password, Financial &amp; Sensitive Context Exclusions</h2>
+    <ul>
+      <li><strong>Desktop OS Guards:</strong> Expansion pauses automatically during macOS <code>IsSecureEventInputEnabled()</code>, Windows UI Automation <code>UIA_IsPasswordPropertyId</code> / elevated UIPI windows, OS screen locks (<code>org.freedesktop.ScreenSaver</code>, <code>org.freedesktop.login1</code>, Windows session lock), SteamOS Gaming Mode, and credential/password manager prompts.</li>
+      <li><strong>Browser, ChromeOS &amp; Mobile IME Guards:</strong> Password fields (<code>type="password"</code>), OTP/2FA fields (<code>autocomplete="one-time-code"</code>), payment card inputs (<code>autocomplete="cc-*"</code>), API key, private key, OAuth secret, bank account, and tax ID fields (including Australian TFN/ABN), ChromeOS <code>password</code>/<code>number</code>/<code>tel</code> contexts, nested cross-origin iframes, ad/media containers (<code>ins.adsbygoogle</code>, <code>[data-ad-client]</code>, <code>[id^="google_ads_"]</code>, <code>ytd-ad-slot-renderer</code>, <code>.video-ads</code>), and Android/HarmonyOS password flags are automatically bypassed with buffer erasure.</li>
+      <li><strong>Alphabet &amp; Web Ecosystem Non-Interference:</strong> [APP_NAME] executes strictly on explicit user-typed text inside opted-in inputs. It never blocks, obscures, injects, clicks, or interferes with <strong>Google AdSense</strong> or <strong>Google Ads</strong> placements; never downloads streams, bypasses ads, scrapes data, or performs artificial engagement or bulk automation on <strong>YouTube</strong> or <strong>YouTube Studio</strong>; never automates spam or bulk publishing on <strong>Blogger.com</strong>; and never scrapes prompts, captures API keys, or circumvents safety controls on <strong>Google Gemini</strong> or <strong>Google Antigravity</strong>.</li>
+      <li><strong>Concealed Clipboard Hygiene:</strong> Transient long-phrase pastes mark OS concealed/transient hints (<code>org.nspasteboard.ConcealedType</code>, <code>CanIncludeInClipboardHistory = 0</code>, <code>x-kde-passwordManagerHint=secret</code>), and password-manager clipboards are ignored during <code>{{clipboard}}</code> evaluation.</li>
+    </ul>
+
+    <h2>3. Optional Google Drive <code>appDataFolder</code> Sync &amp; Limited Use</h2>
+    <p>
+      All platforms launch directly into full offline mode without requiring an account login. Cloud
+      synchronization is strictly opt-in:
+    </p>
+    <ul>
+      <li><strong>Non-Sensitive Scopes Only:</strong> OAuth 2.0 PKCE (or native Credential Manager on supported Android devices) requests only <code>openid</code> and <code>https://www.googleapis.com/auth/drive.appdata</code> so data stays isolated inside your hidden application folder. Broad Drive file-reading or metadata scopes are never requested.</li>
+      <li><strong>Client-Side End-to-End Encryption (E2EE):</strong> Synced snippets, preferences, and manifests are encrypted on your device using <strong>Argon2id + XChaCha20-Poly1305</strong> before upload. Browser and PWA sync explicitly refuses weak non-Wasm fallback encryption.</li>
+      <li><strong>Pseudonymous Subject Hash:</strong> Sync manifests record only a salted SHA-256 hash (<code>account_sub_hash</code>) of the OpenID subject identifier rather than raw personal names or email addresses.</li>
+      <li><strong>Google API Services User Data Policy:</strong> [APP_NAME]'s use and transfer to any other app of information received from Google APIs adhere strictly to the Google API Services User Data Policy, including the <strong>Limited Use</strong> requirements.</li>
+    </ul>
+
+    <h2>4. Platform Storage &amp; Credential Protection</h2>
+    <ul>
+      <li><strong>Android, Googlebook &amp; Android XR:</strong> Secrets protected in Android Keystore; <code>allowBackup="false"</code>.</li>
+      <li><strong>iOS, iPadOS, macOS &amp; visionOS:</strong> Credentials stored in Apple Keychain; the iOS/iPadOS Keyboard Extension runs strictly offline (&lt; 30 MB target memory footprint, <code>Allow Full Access</code> disabled).</li>
+      <li><strong>HarmonyOS NEXT:</strong> OAuth/KDF materials protected in <code>@kit.AssetStoreKit</code> backed by HUKS.</li>
+      <li><strong>Windows, Linux &amp; BSD Desktops:</strong> Credentials stored in Windows Credential Manager/DPAPI, macOS Keychain, or Freedesktop Secret Service (<code>libsecret</code>).</li>
+      <li><strong>ChromeOS, WebExtensions &amp; Web Vault PWA:</strong> Snippets and preferences stored locally in <code>chrome.storage.local</code> / IndexedDB; active OAuth session tokens kept ephemeral in <code>chrome.storage.session</code> or volatile runtime state.</li>
+    </ul>
+
+    <h2>5. Australian &amp; International Legal Compliance, Consumer Guarantees &amp; Deletion</h2>
+    <p>
+      <strong>[APP_NAME]</strong> is designed to comply with applicable Australian and international
+      laws, including:
+    </p>
+    <ul>
+      <li><strong>Australian Laws:</strong> The <strong>Privacy Act 1988 (Cth)</strong> and Australian Privacy Principles (APPs 1, 3, 5, 8 — noting that if you opt into Google Drive <code>appDataFolder</code> sync, client-encrypted ciphertexts are stored on Google infrastructure globally under your own Google Account — APP 11 security, APPs 12/13 access and erasure, and Part IIIC Notifiable Data Breaches alignment), the <strong>Australian Consumer Law</strong> (Schedule 2 to the <em>Competition and Consumer Act 2010 (Cth)</em>; nothing in this policy or our software license excludes, restricts, or modifies any non-excludable statutory consumer guarantee, right, or remedy), the <strong>Spam Act 2003 (Cth)</strong>, the <strong>Copyright Act 1968 (Cth)</strong>, the <strong>Online Safety Act 2021 (Cth)</strong>, and accessibility principles under the <strong>Disability Discrimination Act 1992 (Cth)</strong>.</li>
+      <li><strong>International Privacy, Consumer &amp; Digital Laws:</strong> EU and UK <strong>GDPR</strong> (Articles 6, 17 erasure, 20 portability, and 25 privacy by design and default), the EU <strong>Digital Services Act (DSA)</strong>, US <strong>COPPA</strong> (zero knowing collection of children's personal information) and California <strong>CCPA/CPRA</strong> (zero sale or cross-context behavioral sharing of personal information), <strong>Singapore PDPA</strong>, <strong>New Zealand Privacy Act 2020</strong>, <strong>Canada PIPEDA</strong>, <strong>Brazil LGPD</strong>, <strong>Japan APPI</strong>, WCAG 2.1 AA / EN 301 549 accessibility standards, and dual open-source licensing (<code>MIT OR Apache-2.0</code>).</li>
+    </ul>
+    <p>
+      Use <strong>Settings &rarr; Account &amp; Google Drive Sync &rarr; Delete Account &amp; Synced Data</strong> inside any client, or follow the standalone instructions on our
+      <a href="../account-deletion/index.html">Account &amp; Cloud Data Deletion page</a> (deployed URL: <code>[ACCOUNT_DELETION_URL]</code>).
+    </p>
+
+    <h2>6. Trademark Notice &amp; Contact</h2>
+    <p>
+      <strong>[APP_NAME]</strong> is an independent software project published by <strong>[PUBLISHER_NAME]</strong> and is not affiliated with, endorsed by, sponsored by, or officially connected with Alphabet Inc., Google LLC (including Google, Google Antigravity, Google Gemini, Google AdSense, Google Ads, Blogger / Blogger.com, YouTube, YouTube Studio, Google Chrome, Chrome Web Store, ChromeOS, Chromebook, Googlebook / Aluminium OS, Android, Android XR, Google Play, Google Drive, Google Cloud, and Google Workspace), Apple Inc., Microsoft Corporation, Mozilla Foundation, Huawei Device Co., Valve Corporation, Samsung Electronics, Onyx International, or the FreeBSD Foundation. All trademarks remain the property of their respective owners. For privacy questions or assistance, contact <code>[SUPPORT_EMAIL]</code>.
+    </p>
+  </main>
+</body>
+</html>

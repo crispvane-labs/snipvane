@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Text Expander — Quick Vault</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <header class="popup-header">
+      <div class="brand-row">
+        <img src="./icons/icon-48.png" alt="" width="28" height="28" />
+        <div>
+          <h1>Snippet Vault</h1>
+          <span id="popup-engine-badge" class="pill">Engine: Loading...</span>
+        </div>
+      </div>
+      <label class="pause-toggle">
+        <input id="popup-pause-toggle" type="checkbox" />
+        <span>Pause</span>
+      </label>
+    </header>
+
+    <main class="popup-main">
+      <div id="popup-status" class="status-msg hidden" role="status"></div>
+
+      <section class="site-card">
+        <div class="site-row">
+          <div>
+            <div class="meta-label">Current Tab Origin</div>
+            <div id="site-origin-label" class="origin-value">Checking...</div>
+          </div>
+          <button id="toggle-site-btn" class="btn btn-sm" type="button" disabled>
+            Checking...
+          </button>
+        </div>
+      </section>
+
+      <div class="search-row">
+        <input
+          id="popup-search"
+          type="search"
+          placeholder="Search triggers or phrases..."
+          aria-label="Search snippets"
+        />
+      </div>
+
+      <ul id="popup-snippet-list" class="snippet-list"></ul>
+    </main>
+
+    <footer class="popup-footer">
+      <button id="open-options-btn" class="btn btn-primary btn-full" type="button">
+        Open Vault, Conflicts &amp; Sync Options
+      </button>
+      <p id="publisher-footer" class="footer-note">
+        Zero-PII Local-First Extension · Optional Drive appDataFolder Sync
+      </p>
+    </footer>
+
+    <script type="module" src="./src/popup.js"></script>
+  </body>
+</html>

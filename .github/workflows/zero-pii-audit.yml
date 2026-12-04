@@ -1,0 +1,86 @@
+name: Zero-PII & Secret Audit
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zero-pii-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Zero-PII, Commit Email, Secret & Size Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Zero-PII, commit-email, secret, and file-size checks
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          MAX_BYTES=52428800
+          FAILED=0
+
+          echo "1. Checking commit author and committer emails..."
+          while IFS=' ' read -r sha author_email committer_email; do
+            for email_val in "$author_email" "$committer_email"; do
+              if ! printf '%s\n' "$email_val" | grep -Eqi '(@users\.noreply\.github\.com|^noreply@github\.com)$'; then
+                echo "::error::Commit $sha uses non-noreply email: $email_val"
+                FAILED=1
+              fi
+            done
+          done < <(git log --format='%H %ae %ce')
+
+          echo "2. Checking tracked file sizes (< 50 MiB)..."
+          while IFS= read -r -d '' tracked_file; do
+            if [ -f "$tracked_file" ]; then
+              byte_size="$(wc -c < "$tracked_file" | tr -d '[:space:]')"
+              if [ "$byte_size" -ge "$MAX_BYTES" ]; then
+                echo "::error::Tracked file '$tracked_file' is $byte_size bytes (>= 50 MiB)."
+                FAILED=1
+              fi
+            fi
+          done < <(git ls-files -z)
+
+          echo "3. Checking tracked text files for real local home directory paths..."
+          HOME_PATH_HITS="$(git grep -I -nE '(/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|C:\\Users\\[A-Za-z0-9._-]+\\)' -- . ':!.githooks/pre-commit' ':!.github/workflows/zero-pii-audit.yml' || true)"
+          if [ -n "$HOME_PATH_HITS" ]; then
+            echo "::error::Detected local filesystem home directory paths:"
+            printf '%s\n' "$HOME_PATH_HITS"
+            FAILED=1
+          fi
+
+          echo "4. Checking tracked text files for non-noreply email addresses..."
+          BAD_EMAILS="$((git grep -I -h -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' || true) \
+            | grep -viE '(@(users\.noreply\.github\.com|([A-Za-z0-9.-]+\.)?example\.(com|org|net)|[A-Za-z0-9.-]+\.example)|^noreply@github\.com)$' || true)"
+          if [ -n "$BAD_EMAILS" ]; then
+            echo "::error::Detected non-noreply email addresses in tracked files."
+            FAILED=1
+          fi
+
+          echo "5. Checking tracked text files for secret/credential patterns..."
+          SECRET_HITS="$(git grep -I -nE '(BEGIN [A-Z0-9 ]*PRIVATE KEY|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|gho_[A-Za-z0-9]{10,}|ghs_[A-Za-z0-9]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]+|FIREBASE_TOKEN|GOCSPX-[A-Za-z0-9_-]{10,}|client_secret[^A-Za-z0-9_]{0,3}[:=][[:space:]]*[^[:space:]]{12,})' -- . ':!.githooks/pre-commit' ':!.github/workflows/zero-pii-audit.yml' || true)"
+          if [ -n "$SECRET_HITS" ]; then
+            echo "::error::Detected potential secret or credential pattern in tracked files."
+            FAILED=1
+          fi
+
+          if [ "$FAILED" -ne 0 ]; then
+            echo "Zero-PII & Secret Audit FAILED."
+            exit 1
+          fi
+
+          echo "Zero-PII & Secret Audit PASSED."

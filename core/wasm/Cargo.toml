@@ -1,0 +1,22 @@
+[package]
+name = "text-expander-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+argon2 = { workspace = true, features = ["alloc"] }
+chacha20poly1305 = { workspace = true, features = ["alloc"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+text-expander-engine = { path = "../engine" }
+text-expander-storage = { path = "../storage", default-features = false }
+wasm-bindgen = { workspace = true }
+zeroize = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { workspace = true, features = ["js"] }
