@@ -56,7 +56,11 @@ jobs:
           done < <(git ls-files -z)
 
           echo "3. Checking tracked text files for real local home directory paths..."
-          HOME_PATH_HITS="$(git grep -I -nE '(/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|C:\\Users\\[A-Za-z0-9._-]+\\)' -- . ':!.githooks/pre-commit' ':!.github/workflows/zero-pii-audit.yml' || true)"
+          U_PFX="/""Users/"
+          H_PFX="/""home/"
+          W_PFX='C:\\''Users\\'
+          PATH_RE="(${U_PFX}[A-Za-z0-9._-]+/|${H_PFX}[A-Za-z0-9._-]+/|${W_PFX}[A-Za-z0-9._-]+\\\\)"
+          HOME_PATH_HITS="$(git grep -I -nE "$PATH_RE" -- . ':!.githooks/pre-commit' ':!.github/workflows/zero-pii-audit.yml' || true)"
           if [ -n "$HOME_PATH_HITS" ]; then
             echo "::error::Detected local filesystem home directory paths:"
             printf '%s\n' "$HOME_PATH_HITS"
