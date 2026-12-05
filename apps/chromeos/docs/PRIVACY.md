@@ -1,4 +1,4 @@
-# Privacy Policy & Data Handling Notice — Text Expander for ChromeOS
+# Privacy Policy & Data Handling Notice — SnipVane for ChromeOS
 
 **Effective Date:** 4 December 2026  
 **Publisher:** *[Injected from store release packaging parameters]*  

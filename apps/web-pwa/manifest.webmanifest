@@ -1,5 +1,5 @@
 {
-  "name": "Text Expander Universal Snippet Vault",
+  "name": "SnipVane Universal Snippet Vault",
   "short_name": "Snippet Vault",
   "description": "Zero-backend client-side encrypted snippet vault, expansion sandbox, and Google Drive appDataFolder sync.",
   "start_url": "./index.html",

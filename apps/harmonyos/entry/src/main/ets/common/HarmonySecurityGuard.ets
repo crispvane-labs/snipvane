@@ -1,7 +1,7 @@
 export const OPENID_SCOPE = 'openid';
 export const DRIVE_APPDATA_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 export const ALLOWED_OHOS_SCOPES = [OPENID_SCOPE, DRIVE_APPDATA_SCOPE];
-export const OHOS_CUSTOM_REDIRECT_URI = 'dev.textexpander.ohos://oauth2/callback';
+export const OHOS_CUSTOM_REDIRECT_URI = 'com.crispvane.snipvane://oauth2/callback';
 export const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 
@@ -26,8 +26,8 @@ export function validateOhosRequestedScopes(scopes: string[]): string[] {
 
 export function validateOhosRedirectUri(uri: string): string {
   const trimmed = uri.trim();
-  if (!trimmed.startsWith('dev.textexpander.ohos://')) {
-    throw new Error('HarmonyOS redirect URI must use dev.textexpander.ohos://');
+  if (!trimmed.startsWith('com.crispvane.snipvane://')) {
+    throw new Error('HarmonyOS redirect URI must use com.crispvane.snipvane://');
   }
   return trimmed;
 }

@@ -1,13 +1,13 @@
-package dev.textexpander.android.test
+package com.crispvane.snipvane.test
 
-import dev.textexpander.android.auth.AndroidAuthCoordinator
-import dev.textexpander.android.auth.AndroidAuthStrategy
-import dev.textexpander.android.core.AndroidFormFactor
-import dev.textexpander.android.core.CaseTransformMode
-import dev.textexpander.android.core.FallbackLocalEngineBridge
-import dev.textexpander.android.core.SnippetRecord
-import dev.textexpander.android.core.TriggerBoundaryMode
-import dev.textexpander.android.ime.ImeInputGuard
+import com.crispvane.snipvane.auth.AndroidAuthCoordinator
+import com.crispvane.snipvane.auth.AndroidAuthStrategy
+import com.crispvane.snipvane.core.AndroidFormFactor
+import com.crispvane.snipvane.core.CaseTransformMode
+import com.crispvane.snipvane.core.FallbackLocalEngineBridge
+import com.crispvane.snipvane.core.SnippetRecord
+import com.crispvane.snipvane.core.TriggerBoundaryMode
+import com.crispvane.snipvane.ime.ImeInputGuard
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull

@@ -1,6 +1,6 @@
-package dev.textexpander.android.ime
+package com.crispvane.snipvane.ime
 
-import dev.textexpander.android.core.AndroidFormFactor
+import com.crispvane.snipvane.core.AndroidFormFactor
 
 /**
  * Pure policy & input-classification guards decoupled from Android framework singletons

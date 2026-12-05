@@ -1,4 +1,4 @@
-package dev.textexpander.android.ime
+package com.crispvane.snipvane.ime
 
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -14,11 +14,11 @@ import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
-import dev.textexpander.android.core.AndroidFormFactor
-import dev.textexpander.android.core.ExpansionResult
-import dev.textexpander.android.core.FallbackLocalEngineBridge
-import dev.textexpander.android.platform.FormFactorDetector
-import dev.textexpander.android.platform.HostProfile
+import com.crispvane.snipvane.core.AndroidFormFactor
+import com.crispvane.snipvane.core.ExpansionResult
+import com.crispvane.snipvane.core.FallbackLocalEngineBridge
+import com.crispvane.snipvane.platform.FormFactorDetector
+import com.crispvane.snipvane.platform.HostProfile
 
 /**
  * Google Play-safe `InputMethodService` handling touch snippet bars, E-Ink zero-animation contrast,
@@ -79,10 +79,10 @@ class TextExpanderImeService : InputMethodService() {
 
         val header = TextView(this).apply {
             text = when (profile.formFactor) {
-                AndroidFormFactor.ANDROID_XR -> "Text Expander (Spatial Panel Mode)"
-                AndroidFormFactor.E_INK -> "Text Expander (High-Contrast E-Ink)"
-                AndroidFormFactor.GOOGLE_BOOK -> "Text Expander (Desktop Mode)"
-                else -> "Text Expander Quick Picker"
+                AndroidFormFactor.ANDROID_XR -> "SnipVane (Spatial Panel Mode)"
+                AndroidFormFactor.E_INK -> "SnipVane (High-Contrast E-Ink)"
+                AndroidFormFactor.GOOGLE_BOOK -> "SnipVane (Desktop Mode)"
+                else -> "SnipVane Quick Picker"
             }
             textSize = 13f
             setTextColor(if (isEInk) Color.BLACK else Color.parseColor("#E2E8F0"))

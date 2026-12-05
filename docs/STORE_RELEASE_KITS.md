@@ -23,7 +23,7 @@
 | `identity` | Both MV3 packages | Runs user-initiated OAuth 2.0 PKCE (`launchWebAuthFlow`) requesting only Non-Sensitive `openid` and `https://www.googleapis.com/auth/drive.appdata` scopes so encrypted vault files remain isolated inside the hidden application folder. |
 | `activeTab` & `scripting` | `apps/browser-extension` | Registers `src/content-script.js` only on sites explicitly approved by the user via popup click or inserts a single chosen phrase on demand, avoiding broad permanent host access across all websites. |
 | `optional_host_permissions` (`https://*/*`, `http://localhost/*`) | `apps/browser-extension` | Requested strictly on explicit per-site opt-in ("Enable on This Site") so users can allow automatic trigger expansion on specific web apps or local development servers while leaving all other origins untouched. |
-| `input` (`input_components`) | `apps/chromeos` | Registers the ChromeOS keyboard input method (`text_expander_chromeos_ime`) to read committed characters via `chrome.input.ime.onKeyEvent`, skip `password`/`number`/`tel` fields on `onFocus`, and perform replacement via `deleteSurroundingText` + `commitText`. |
+| `input` (`input_components`) | `apps/chromeos` | Registers the ChromeOS keyboard input method (`snipvane_chromeos_ime`) to read committed characters via `chrome.input.ime.onKeyEvent`, skip `password`/`number`/`tel` fields on `onFocus`, and perform replacement via `deleteSurroundingText` + `commitText`. |
 | `alarms` | `apps/chromeos` | Schedules periodic lightweight service-worker wakeup checks for MV3 background maintenance without keeping persistent background pages open. |
 
 ### Remote Code, Privacy, Security & CWS Asset Checklist

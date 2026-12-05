@@ -167,7 +167,7 @@ pub fn handle_loopback_stream<S: Read + Write>(
     write_http_response(
         stream,
         "200 OK",
-        "Sign-in complete. Return to Text Expander Desktop — you may close this tab.",
+        "Sign-in complete. Return to SnipVane Desktop — you may close this tab.",
     )?;
 
     Ok(LoopbackAuthorizationResult {
@@ -183,7 +183,7 @@ fn write_http_response<W: Write>(
     message: &str,
 ) -> Result<(), DesktopError> {
     let body = format!(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Text Expander OAuth</title><body style=\"font-family:sans-serif;padding:2rem\"><h1>Text Expander</h1><p>{message}</p></body></html>"
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>SnipVane OAuth</title><body style=\"font-family:sans-serif;padding:2rem\"><h1>SnipVane</h1><p>{message}</p></body></html>"
     );
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",

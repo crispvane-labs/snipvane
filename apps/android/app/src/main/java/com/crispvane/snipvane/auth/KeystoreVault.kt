@@ -1,4 +1,4 @@
-package dev.textexpander.android.auth
+package com.crispvane.snipvane.auth
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec

@@ -184,7 +184,7 @@ def write_unpacked_tree(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Package Text Expander ChromeOS MV3 IME bundle.")
+    parser = argparse.ArgumentParser(description="Package SnipVane ChromeOS MV3 IME bundle.")
     parser.add_argument("--out", type=pathlib.Path, default=DEFAULT_OUT)
     parser.add_argument("--unpacked-dir", type=pathlib.Path, default=None)
     parser.add_argument("--wasm-binary", type=pathlib.Path, default=None)

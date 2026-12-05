@@ -1,10 +1,10 @@
-package dev.textexpander.android.platform
+package com.crispvane.snipvane.platform
 
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
-import dev.textexpander.android.core.AndroidFormFactor
+import com.crispvane.snipvane.core.AndroidFormFactor
 
 data class HostProfile(
     val formFactor: AndroidFormFactor,

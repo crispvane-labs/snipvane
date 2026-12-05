@@ -21,7 +21,10 @@ let package = Package(
     targets: [
         .target(
             name: "TextExpanderAppleCore",
-            path: "Sources/TextExpanderAppleCore"
+            path: "Sources/TextExpanderAppleCore",
+            resources: [
+                .copy("Resources/PrivacyInfo.xcprivacy"),
+            ]
         ),
         .target(
             name: "TextExpanderAppleUI",

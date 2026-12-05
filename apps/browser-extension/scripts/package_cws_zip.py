@@ -197,7 +197,7 @@ def write_unpacked_tree(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Package Text Expander MV3 release archive.")
+    parser = argparse.ArgumentParser(description="Package SnipVane MV3 release archive.")
     parser.add_argument("--out", type=pathlib.Path, default=DEFAULT_OUT)
     parser.add_argument("--unpacked-dir", type=pathlib.Path, default=None)
     parser.add_argument("--publisher-name", default=None)

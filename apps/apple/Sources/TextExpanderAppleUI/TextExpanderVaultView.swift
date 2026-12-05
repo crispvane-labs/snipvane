@@ -87,7 +87,7 @@ public final class AppleVaultViewModel: ObservableObject {
         }
     }
 
-    public func buildDrivePKCEURL(redirectURI: String = "dev.textexpander.apple://callback") -> URL? {
+    public func buildDrivePKCEURL(redirectURI: String = "com.crispvane.snipvane://callback") -> URL? {
         do {
             let pkce = try AppleAuthCoordinator.generatePkcePair()
             return try AppleAuthCoordinator.buildAuthorizationURL(

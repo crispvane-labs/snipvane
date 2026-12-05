@@ -1,4 +1,4 @@
-package dev.textexpander.android.ui
+package com.crispvane.snipvane.ui
 
 import android.content.Intent
 import android.provider.Settings
@@ -40,12 +40,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import dev.textexpander.android.auth.AndroidAuthCoordinator
-import dev.textexpander.android.core.ConflictEntry
-import dev.textexpander.android.core.SnippetRecord
-import dev.textexpander.android.core.TextExpanderBridge
-import dev.textexpander.android.platform.HostProfile
-import dev.textexpander.android.sync.DriveSyncWorker
+import com.crispvane.snipvane.auth.AndroidAuthCoordinator
+import com.crispvane.snipvane.core.ConflictEntry
+import com.crispvane.snipvane.core.SnippetRecord
+import com.crispvane.snipvane.core.TextExpanderBridge
+import com.crispvane.snipvane.platform.HostProfile
+import com.crispvane.snipvane.sync.DriveSyncWorker
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,7 +78,7 @@ fun VaultScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Text Expander Vault")
+                        Text("SnipVane Vault")
                         Text(
                             text = "${hostProfile.formFactor.ffiName} · ${bridge.backendKind}",
                             style = MaterialTheme.typography.labelSmall,
@@ -250,7 +250,7 @@ fun VaultScreen(
             title = { Text("Keyboard Service Prominent Disclosure") },
             text = {
                 Text(
-                    "Text Expander Keyboard uses Android InputMethodService strictly to match " +
+                    "SnipVane Keyboard uses Android InputMethodService strictly to match " +
                         "your saved trigger abbreviations locally on-device. Keystrokes stay inside " +
                         "a volatile 64-character memory buffer, are never logged to disk or sent to " +
                         "servers, and password, PIN, OTP, and incognito fields are automatically bypassed.",
