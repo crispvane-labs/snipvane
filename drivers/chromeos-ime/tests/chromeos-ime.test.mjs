@@ -116,7 +116,7 @@ test("ChromeOS IME driver handles WordBoundary, Immediate, PropagateCase, macros
     dateTimeFn: () => ({ dateStr: "2026-12-04", timeStr: "14:25" }),
   });
 
-  const engineId = "text_expander_chromeos_ime";
+  const engineId = "snipvane_chromeos_ime";
   driver.onActivate(engineId);
   driver.onFocus({ contextID: 42, type: "text" });
 
@@ -172,7 +172,7 @@ test("ChromeOS IME driver suppresses password/number/tel inputs, modifier shortc
   engine.loadSnippets(makeSampleSnippets());
   const driver = createChromeOsImeDriver({ imeApi, engine });
 
-  const engineId = "text_expander_chromeos_ime";
+  const engineId = "snipvane_chromeos_ime";
   driver.onActivate(engineId);
 
   // Focus in password field disables expansion even if the user types `;btw `.

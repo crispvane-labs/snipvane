@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.textexpander.android"
+    namespace = "com.crispvane.snipvane"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.textexpander.android"
+        applicationId = "com.crispvane.snipvane"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

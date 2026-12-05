@@ -5,7 +5,7 @@ Pure ArkTS + ArkUI StageModel application targeting **HarmonyOS NEXT (HarmonyOS 
 ## Project Layout
 
 - `AppScope/app.json5`, `build-profile.json5`, `oh-package.json5`: Multi-ABI (`arm64-v8a` + `x86_64`) DevEco Studio descriptors referencing `../../drivers/harmonyos-ime/cpp/CMakeLists.txt`.
-- `entry/src/main/module.json5`: Declares strictly `ohos.permission.INTERNET`, custom scheme `dev.textexpander.ohos://oauth2/callback`, and the `TextExpanderImeExtension` `inputMethod` extension ability.
+- `entry/src/main/module.json5`: Declares strictly `ohos.permission.INTERNET`, custom scheme `com.crispvane.snipvane://oauth2/callback`, and the `TextExpanderImeExtension` `inputMethod` extension ability.
 - `entry/src/main/ets/common/HarmonySecurityGuard.ets`: Minimal OAuth scope validator (`openid` + `https://www.googleapis.com/auth/drive.appdata`), CSRF verifier, and public-client PKCE form builder.
 - `entry/src/main/ets/auth/AssetStoreVault.ets`: Stores tokens and sync secrets exclusively via `@kit.AssetStoreKit` backed by HUKS (`DEVICE_FIRST_UNLOCKED`).
 - `entry/src/main/ets/auth/HarmonyOAuthCoordinator.ets`: Enforces accepted **Prominent Disclosure** before opening the system browser (`ohos.want.action.viewData`), runs S256 PKCE via `@kit.CryptoArchitectureKit` + HTTPS `@kit.NetworkKit`, and performs 1-tap key/vault erasure.

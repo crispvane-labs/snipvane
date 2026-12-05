@@ -59,7 +59,7 @@ struct Index {
 
   build() {
     Column({ space: 12 }) {
-      Text('Text Expander — Snippet Vault')
+      Text('SnipVane — Snippet Vault')
         .fontSize(22)
         .fontWeight(FontWeight.Bold)
 

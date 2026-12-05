@@ -1,5 +1,5 @@
 [Unit]
-Description=Text Expander Desktop Input Daemon
+Description=SnipVane Desktop Input Daemon
 Documentation=https://github.com/text-expander/text-expander
 After=graphical-session.target dbus.service
 PartOf=graphical-session.target

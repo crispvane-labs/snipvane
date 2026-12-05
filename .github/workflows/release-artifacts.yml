@@ -26,6 +26,10 @@ jobs:
   wasm-and-web-bundles:
     needs: compliance-gate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,6 +86,11 @@ jobs:
           cp apps/web-pwa/dist/text-expander-web-pwa.zip release-out/web/
           (cd release-out/web && sha256sum *.zip > SHA256SUMS.txt)
 
+      - name: Attest SLSA build provenance for Wasm and Web release bundles
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-out/web/*.zip
+
       - name: Upload Wasm and Web release bundles
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -116,6 +125,10 @@ jobs:
             driver_crate: text-expander-windows-daemon
             artifact: text-expander-windows-arm64
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -165,6 +178,18 @@ jobs:
           Compress-Archive -Path $stage -DestinationPath $zipPath -Force
           $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
           "$hash  ${{ matrix.artifact }}.zip" | Out-File -Encoding ascii "$zipPath.sha256"
+
+      - name: Attest SLSA build provenance for Unix release tarball
+        if: runner.os != 'Windows'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-out/*.tar.gz
+
+      - name: Attest SLSA build provenance for Windows release zip
+        if: runner.os == 'Windows'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-out/*.zip
 
       - name: Upload desktop release artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

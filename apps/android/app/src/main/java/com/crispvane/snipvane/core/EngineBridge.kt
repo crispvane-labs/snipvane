@@ -1,4 +1,4 @@
-package dev.textexpander.android.core
+package com.crispvane.snipvane.core
 
 import java.text.BreakIterator
 import java.time.LocalDate

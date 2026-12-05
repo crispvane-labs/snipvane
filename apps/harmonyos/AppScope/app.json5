@@ -1,9 +1,9 @@
 {
   "app": {
-    "bundleName": "dev.textexpander.ohos",
+    "bundleName": "com.crispvane.snipvane",
     "vendor": "textexpander",
     "versionCode": 1000000,
     "versionName": "0.1.0",
-    "label": "Text Expander"
+    "label": "SnipVane"
   }
 }

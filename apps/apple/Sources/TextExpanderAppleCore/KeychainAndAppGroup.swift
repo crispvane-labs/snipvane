@@ -17,7 +17,7 @@ public enum AppleStorageError: Error, Sendable, Equatable {
 public final class AppleKeychainBacking: KeychainBacking, Sendable {
     private let service: String
 
-    public init(service: String = "dev.textexpander.apple.vault") {
+    public init(service: String = "com.crispvane.snipvane.vault") {
         self.service = service
     }
 
@@ -111,7 +111,7 @@ public final class InMemoryKeychainBacking: KeychainBacking, @unchecked Sendable
 
 /// Shared App Group container storage for offline read-only `TXPX` binary keyboard indices.
 public struct AppGroupIndexStore: Sendable {
-    public static let defaultGroupID = "group.dev.textexpander.apple"
+    public static let defaultGroupID = "group.com.crispvane.snipvane"
     public static let indexFileName = "compact_index.txpx"
 
     public let containerURL: URL

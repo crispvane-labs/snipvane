@@ -1,6 +1,6 @@
 # Trademark & Intellectual Property Notice
 
-**Text Expander — Snippet Vault** is an independent software project and is **not** affiliated with, endorsed by, sponsored by, or officially connected with Alphabet Inc., Google LLC, Microsoft Corporation, Mozilla Foundation, or Apple Inc.
+**SnipVane — Snippet Vault** is an independent software project and is **not** affiliated with, endorsed by, sponsored by, or officially connected with Alphabet Inc., Google LLC, Microsoft Corporation, Mozilla Foundation, or Apple Inc.
 
 All product names, logos, operating systems, browser names, and registered trademarks belong to their respective owners and are used solely to describe interoperability and platform compatibility:
 

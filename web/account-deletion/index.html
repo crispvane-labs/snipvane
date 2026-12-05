@@ -13,6 +13,7 @@
       --muted: #475569;
       --border: #cbd5e1;
       --accent: #0f766e;
+      --link: #0f766e;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -22,7 +23,15 @@
         --muted: #cbd5e1;
         --border: #334155;
         --accent: #2dd4bf;
+        --link: #5eead4;
       }
+    }
+    html {
+      scroll-padding-top: 24px;
+    }
+    :focus-visible {
+      outline: 3px solid var(--link);
+      outline-offset: 2px;
     }
     body {
       margin: 0;
@@ -54,6 +63,12 @@
     }
     strong {
       color: var(--text);
+    }
+    a {
+      color: var(--link);
+      text-underline-offset: 3px;
+      display: inline-block;
+      min-height: 24px;
     }
     code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

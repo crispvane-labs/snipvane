@@ -126,7 +126,7 @@ export function createChromeOsImeDriver({
     },
 
     onKeyEvent(engineID, keyData) {
-      const effectiveEngineId = engineID || activeEngineId || "text_expander_chromeos_ime";
+      const effectiveEngineId = engineID || activeEngineId || "snipvane_chromeos_ime";
 
       function finish(handled) {
         if (keyData?.requestId && typeof imeApi.keyEventHandled === "function") {
