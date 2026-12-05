@@ -1,7 +1,7 @@
 # Cross-Platform Text Replacement App — Revised Master Architecture & Execution Plan
 
 **Target GitHub Enterprise Organization:** https://github.com/crispvane-labs (**Crispvane Labs**, paid GitHub Enterprise plan, zero-PII contributor governance via GitHub `users.noreply.github.com` identity)  
-**Working Repository Slug:** `crispvane-labs/text-expander` *(working engineering slug pending Phase 1 Step 3 coined brand lock & rename)*  
+**Repository Slug:** `crispvane-labs/snipvane` *(renamed from working engineering slug `crispvane-labs/text-expander` after Phase 1 Step 3 `SnipVane` brand lock)*  
 **Core OSes:** ChromeOS, Googlebook (Aluminium OS), HarmonyOS NEXT, Android, iPadOS, macOS, iOS, Windows, and Linux  
 **Extended Runtimes, Architectures & Form Factors:** Cross-Browser WebExtensions (Chrome, Edge, Brave, Arc, Firefox, Safari), Universal Snippet Vault Web App / PWA, Windows ARM64 & Linux ARM64, GMS-free Android Forks (GrapheneOS, LineageOS, `/e/OS`) & Fire OS Tablets, Foldables / Samsung DeX / Android E-Ink Tablets (Boox, Bigme), Apple visionOS, Android XR, SteamOS / Linux Gaming Handhelds (Desktop Mode), and FreeBSD / OpenBSD Desktops  
 **Cloud Sync:** Optional client-side encrypted **Google Drive (`spaces=appDataFolder`)** for user data, account metadata, preferences, trigger keywords, and replacement phrases  
@@ -119,8 +119,8 @@ These categories are intentionally excluded because of OS security blocks, absen
 
 ### Phase 2 — Zero-PII Scaffolding, Iterative Secure Build & Accessibility
 - `[x]` **Step 4 — Isolated Workspace, Zero-PII Local Git & Dual-Target Build Split:**
-  - `[x]` Private GitHub Enterprise repo `https://github.com/crispvane-labs/text-expander` initialized with clean 6-commit zero-PII history (`Crispvane Labs Contributors` via GitHub `users.noreply.github.com`), `.github/CODEOWNERS`, `.github/dependabot.yml`, and `.github/workflows/zero-pii-audit.yml`; Dual-Target untracked `dist/` store packaging implemented.
-  - `[x]` Local workspace re-pointed to `https://github.com/crispvane-labs/text-expander` (legacy personal remote kept only as non-pushed `legacy`), work ported by file-diff onto org `main` with zero legacy-authored commits, repo-local identity `Crispvane Labs Contributors`, and org `.githooks/pre-commit` enabled via `scripts/setup-zero-pii-git.sh`.
+  - `[x]` Private GitHub Enterprise repo https://github.com/crispvane-labs/snipvane (originally initialized as `crispvane-labs/text-expander` with clean zero-PII history authored by `Crispvane Labs Contributors` via GitHub `users.noreply.github.com`), `.github/CODEOWNERS`, `.github/dependabot.yml`, and `.github/workflows/zero-pii-audit.yml`; Dual-Target untracked `dist/` store packaging implemented.
+  - `[x]` Local workspace re-pointed to https://github.com/crispvane-labs/snipvane (legacy personal repo `Jianfa888Tsai/text-expander` archived and local `legacy` remote removed), repo-local identity `Crispvane Labs Contributors`, and org `.githooks/pre-commit` enabled via `scripts/setup-zero-pii-git.sh`.
 - `[x]` **Step 5 — Iterative Modular Development & WCAG 2.2 AA Accessibility:**
   - `[x]` 9-crate Rust workspace (`33` unit tests, `-D warnings`), `wasm-pack` (`270 KB`) Argon2id + XChaCha20-Poly1305 browser verification, ChromeOS & Cross-Browser MV3 extensions, Web Vault PWA, Apple SwiftPM (`5` tests), Android API 36 / 16 KB scaffolds, and HarmonyOS NEXT C++17 C-ABI bridge complete.
   - `[x]` Automated **WCAG 2.2 AA** hardening & static verification (`compliance/scripts/verify_wcag22_ui.py`: `2.5.8` `>= 24x24` CSS px minimum target sizes, `2.4.7`/`2.4.11` Focus Visible & Not Obscured, `1.4.11` `>= 3:1` focus contrast, dark-mode parity, and `1.4.3` `>= 4.5:1` contrast) verified across extension, ChromeOS, PWA, and static web pages.
@@ -134,10 +134,10 @@ These categories are intentionally excluded because of OS security blocks, absen
   - `[ ]` Clean untracked local Rust `target/` debug cache (or audit clean worktree) so `--target github --strict` exits `0` with `0` size warnings, then run pre-submission IP Australia ATMS & store trademark delta check after Step 3 brand rename.
 
 ### Phase 4 — Private GitHub Enterprise Backup, Staged Store Review & Phased Public Launch
-- `[~]` **Step 8 — Private GitHub Enterprise Backup, CI Provenance & Security Verification `[Touch ID required]`:**
-  - `[x]` Private repository `https://github.com/crispvane-labs/text-expander` provisioned on paid GitHub Enterprise with active `main` Repository Rulesets (`deletion`, `non_fast_forward`, `pull_request`, `required_status_checks`), SHA-pinned Actions, `.github/CODEOWNERS`, `.github/dependabot.yml`, and `.github/workflows/zero-pii-audit.yml`.
-  - `[x]` Added SHA-pinned **`actions/attest-build-provenance`** v4.2.2 to `.github/workflows/release-artifacts.yml` with job-scoped `id-token: write` + `attestations: write` (top-level stays `contents: read`) for **SLSA Build Provenance Artifact Attestation** on every web and desktop release artifact.
-  - `[ ]` Enable GitHub Enterprise **Secret Scanning & Push Protection** on the repository, merge RC updates via PR, and retire the legacy personal `text-expander` repository after final verification.
+- `[x]` **Step 8 — Private GitHub Enterprise Backup, CI Provenance & Security Verification `[Touch ID required]`:**
+  - `[x]` Private repository https://github.com/crispvane-labs/snipvane provisioned on paid GitHub Enterprise with active `main` Repository Rulesets (`deletion`, `non_fast_forward`, `pull_request`, `required_status_checks`), SHA-pinned Actions, `.github/CODEOWNERS`, `.github/dependabot.yml`, and `.github/workflows/zero-pii-audit.yml`.
+  - `[x]` Added SHA-pinned **`actions/attest-build-provenance`** v4.2.2 to `.github/workflows/release-artifacts.yml` with job-scoped `id-token: write` + `attestations: write` (top-level stays `contents: read`) and verified live SLSA provenance (`gh attestation verify`).
+  - `[x]` Enabled GitHub Enterprise **Secret Scanning & Push Protection** on the repository and archived the legacy personal `Jianfa888Tsai/text-expander` repository.
 - `[ ]` **Step 9 — Hosted Privacy Policy, Store Readiness Kit & Staged Track Submission `[Touch ID required]`:**
   - Publish live HTTPS Privacy Policy (`web/privacy/index.html`), Support URL, and Account Deletion URL (`web/account-deletion/index.html`) under the CrispVane Labs / brand domain; register production Google Cloud OAuth Client IDs (`drive.appdata` + `openid`).
   - Compile & sign off-repo release binaries (Android NDK r28+ `.aab` verified via `bundletool` & 16 KB `readelf`; Xcode 26 `.ipa` + Developer ID notarized macOS `.dmg`; code-signed Windows x64/ARM64 MSIX; DevEco `.app`; publisher-stamped CWS `.zip` + final branded `1280x800` 24-bit no-alpha PNG screenshots).
