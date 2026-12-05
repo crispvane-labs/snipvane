@@ -39,7 +39,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:host="callback"
-                    android:scheme="dev.textexpander.oauth" />
+                    android:scheme="com.crispvane.snipvane.oauth" />
             </intent-filter>
         </activity>
 

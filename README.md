@@ -1,4 +1,4 @@
-# Text Expander — Cross-Platform Text Replacement App
+# SnipVane — Cross-Platform Text Replacement App
 
 A privacy-first, offline-capable cross-platform text replacement and snippet expansion suite targeting **ChromeOS, Googlebook (Aluminium OS), HarmonyOS NEXT, macOS, iPadOS, iOS, visionOS, Android (mobile, Foldables, Samsung DeX, E-Ink tablets, GrapheneOS/LineageOS/`/e/OS`, Fire OS, Android XR), Windows (x64 & ARM64), Linux (x64, ARM64 & SteamOS Desktop), FreeBSD/OpenBSD, Cross-Browser MV3 WebExtensions (Chrome, Edge, Brave, Arc, Firefox, Safari), and a static Web Vault PWA**, powered by a shared **Rust core** and **client-side encrypted Google Drive (`appDataFolder`) sync**.
 

@@ -16,7 +16,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   private handleIncomingWant(want: Want): void {
-    if (want.uri && want.uri.startsWith('dev.textexpander.ohos://')) {
+    if (want.uri && want.uri.startsWith('com.crispvane.snipvane://')) {
       HarmonyOAuthCoordinator.handleRedirectUri(want.uri).catch(() => {
         // Error surfaced cleanly via vault status telemetry on refresh.
       });

@@ -41,7 +41,7 @@ async function renderPopup() {
     ? "IME Paused (Password-Safe)"
     : state.imeState?.activeEngineId
       ? `Active IME: ${state.imeState.activeEngineId}`
-      : "Ready (Enable Text Expander in ChromeOS Input Methods)";
+      : "Ready (Enable SnipVane in ChromeOS Input Methods)";
 
   function paintList(query) {
     const q = String(query || "").trim().toLowerCase();

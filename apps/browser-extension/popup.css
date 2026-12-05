@@ -2,6 +2,19 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-padding-top: 16px;
+}
+
+:focus-visible {
+  outline: 3px solid #0284c7;
+  outline-offset: 2px;
+}
+
+.popup-header :focus-visible {
+  outline-color: #38bdf8;
+}
+
 body {
   margin: 0;
   width: 380px;
@@ -55,10 +68,19 @@ body {
 .pause-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  min-height: 28px;
+  min-width: 28px;
+  padding: 4px 6px;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.pause-toggle input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
 }
 
 .popup-main {
@@ -118,6 +140,7 @@ body {
 
 input[type="search"] {
   width: 100%;
+  min-height: 36px;
   padding: 7px 9px;
   font: inherit;
   border: 1px solid #cbd5e1;
@@ -162,7 +185,7 @@ input[type="search"] {
 
 .actions {
   display: flex;
-  gap: 5px;
+  gap: 6px;
 }
 
 .snippet-body {
@@ -182,6 +205,8 @@ input[type="search"] {
   font: inherit;
   font-weight: 600;
   border-radius: 6px;
+  min-height: 32px;
+  min-width: 32px;
   padding: 5px 10px;
   cursor: pointer;
 }
@@ -207,7 +232,9 @@ input[type="search"] {
 
 .btn-sm {
   font-size: 12px;
-  padding: 3px 8px;
+  min-height: 28px;
+  min-width: 28px;
+  padding: 4px 10px;
 }
 
 .btn-full {
@@ -224,5 +251,5 @@ input[type="search"] {
   margin: 7px 0 0;
   text-align: center;
   font-size: 11px;
-  color: #64748b;
+  color: #475569;
 }

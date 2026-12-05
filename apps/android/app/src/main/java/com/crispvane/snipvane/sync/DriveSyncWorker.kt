@@ -1,4 +1,4 @@
-package dev.textexpander.android.sync
+package com.crispvane.snipvane.sync
 
 import android.content.Context
 import androidx.work.Constraints
@@ -8,8 +8,8 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import dev.textexpander.android.auth.KeystoreVault
-import dev.textexpander.android.core.FallbackLocalEngineBridge
+import com.crispvane.snipvane.auth.KeystoreVault
+import com.crispvane.snipvane.core.FallbackLocalEngineBridge
 import java.util.concurrent.TimeUnit
 
 /**

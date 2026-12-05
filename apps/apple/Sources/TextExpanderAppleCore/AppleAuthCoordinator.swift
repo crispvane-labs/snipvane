@@ -27,7 +27,7 @@ public enum AppleAuthCoordinator {
     public static let openIdScope = "openid"
     public static let driveAppDataScope = "https://www.googleapis.com/auth/drive.appdata"
     public static let allowedScopes = [openIdScope, driveAppDataScope]
-    public static let customSchemePrefix = "dev.textexpander.apple://"
+    public static let customSchemePrefix = "com.crispvane.snipvane://"
     public static let googleAuthEndpoint = "https://accounts.google.com/o/oauth2/v2/auth"
 
     public static func validateRequestedScopes(_ scopes: [String]) throws -> [String] {

@@ -1,4 +1,4 @@
-package dev.textexpander.android.ui
+package com.crispvane.snipvane.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme

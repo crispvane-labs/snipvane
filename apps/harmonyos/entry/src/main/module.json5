@@ -2,7 +2,7 @@
   "module": {
     "name": "entry",
     "type": "entry",
-    "description": "Text Expander Vault and InputMethodExtensionAbility for HarmonyOS NEXT",
+    "description": "SnipVane Vault and InputMethodExtensionAbility for HarmonyOS NEXT",
     "mainElement": "EntryAbility",
     "deviceTypes": [
       "phone",
@@ -41,7 +41,7 @@
             ],
             "uris": [
               {
-                "scheme": "dev.textexpander.ohos",
+                "scheme": "com.crispvane.snipvane",
                 "host": "oauth2",
                 "path": "/callback"
               }

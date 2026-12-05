@@ -167,7 +167,7 @@ final class TextExpanderAppleTests: XCTestCase {
 
         let url = try AppleAuthCoordinator.buildAuthorizationURL(
             clientID: "apple-client.apps.googleusercontent.com",
-            redirectURI: "dev.textexpander.apple://callback",
+            redirectURI: "com.crispvane.snipvane://callback",
             pkce: pkce
         )
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -187,14 +187,14 @@ final class TextExpanderAppleTests: XCTestCase {
         )
 
         let code = try AppleAuthCoordinator.parseCallbackAndVerifyCSRF(
-            callbackURL: URL(string: "dev.textexpander.apple://callback?code=ok77&state=\(pkce.state)")!,
+            callbackURL: URL(string: "com.crispvane.snipvane://callback?code=ok77&state=\(pkce.state)")!,
             expectedState: pkce.state
         )
         XCTAssertEqual(code, "ok77")
 
         XCTAssertThrowsError(
             try AppleAuthCoordinator.parseCallbackAndVerifyCSRF(
-                callbackURL: URL(string: "dev.textexpander.apple://callback?code=ok77&state=bad")!,
+                callbackURL: URL(string: "com.crispvane.snipvane://callback?code=ok77&state=bad")!,
                 expectedState: pkce.state
             )
         ) { err in
@@ -203,7 +203,7 @@ final class TextExpanderAppleTests: XCTestCase {
 
         let form = try AppleAuthCoordinator.buildTokenExchangeForm(
             clientID: "apple-client",
-            redirectURI: "dev.textexpander.apple://callback",
+            redirectURI: "com.crispvane.snipvane://callback",
             code: code,
             codeVerifier: pkce.codeVerifier
         )

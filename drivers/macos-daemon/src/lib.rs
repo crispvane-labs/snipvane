@@ -474,10 +474,7 @@ mod tests {
         core.upsert_snippet(make_snippet(";hi", "Hey {{clipboard}}"), 100)
             .unwrap();
         core.upsert_snippet(
-            make_snippet(
-                ";sig",
-                "Best regards,\nText Expander Team — $| end of template",
-            ),
+            make_snippet(";sig", "Best regards,\nSnipVane Team — $| end of template"),
             101,
         )
         .unwrap();

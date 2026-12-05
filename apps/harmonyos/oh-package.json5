@@ -2,7 +2,7 @@
   "modelVersion": "5.0.0",
   "name": "text-expander-harmonyos",
   "version": "0.1.0",
-  "description": "Zero-AOSP, zero-GMS StageModel ArkTS Text Expander Vault and IME for HarmonyOS NEXT.",
+  "description": "Zero-AOSP, zero-GMS StageModel ArkTS SnipVane Vault and IME for HarmonyOS NEXT.",
   "main": "",
   "author": "",
   "license": "MIT OR Apache-2.0",

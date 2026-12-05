@@ -1,4 +1,4 @@
-package dev.textexpander.android.auth
+package com.crispvane.snipvane.auth
 
 import android.content.Context
 import android.content.Intent
@@ -30,7 +30,7 @@ data class OAuthCallbackResult(
 /**
  * Dual-path Google OAuth orchestrator:
  * 1. Standard GMS devices: Credential Manager + Google Identity `AuthorizationClient`.
- * 2. GMS-free forks (GrapheneOS, LineageOS, /e/OS) & Fire OS: System browser S256 PKCE via `dev.textexpander.oauth://callback`.
+ * 2. GMS-free forks (GrapheneOS, LineageOS, /e/OS) & Fire OS: System browser S256 PKCE via `com.crispvane.snipvane.oauth://callback`.
  *
  * Strictly enforces Non-Sensitive scopes (`openid` and `https://www.googleapis.com/auth/drive.appdata`).
  */
@@ -39,7 +39,7 @@ object AndroidAuthCoordinator {
     const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
     val ALLOWED_SCOPES = setOf(OPENID_SCOPE, DRIVE_APPDATA_SCOPE)
 
-    const val CUSTOM_SCHEME_REDIRECT = "dev.textexpander.oauth://callback"
+    const val CUSTOM_SCHEME_REDIRECT = "com.crispvane.snipvane.oauth://callback"
     const val GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 
     private const val KEY_VERIFIER = "oauth_pkce_verifier"
@@ -96,8 +96,8 @@ object AndroidAuthCoordinator {
         val trimmedClientId = clientId.trim()
         require(trimmedClientId.isNotEmpty()) { "Google OAuth Client ID is required" }
         val safeScopes = validateRequestedScopes(scopes)
-        require(redirectUri.startsWith("dev.textexpander.oauth://")) {
-            "Custom scheme redirect URI must use dev.textexpander.oauth://"
+        require(redirectUri.startsWith("com.crispvane.snipvane.oauth://")) {
+            "Custom scheme redirect URI must use com.crispvane.snipvane.oauth://"
         }
 
         val enc = { s: String -> URLEncoder.encode(s, StandardCharsets.UTF_8.name()) }

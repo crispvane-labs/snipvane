@@ -13,6 +13,7 @@
       --muted: #475569;
       --border: #cbd5e1;
       --accent: #0f766e;
+      --link: #0f766e;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -22,7 +23,15 @@
         --muted: #cbd5e1;
         --border: #334155;
         --accent: #2dd4bf;
+        --link: #5eead4;
       }
+    }
+    html {
+      scroll-padding-top: 24px;
+    }
+    :focus-visible {
+      outline: 3px solid var(--link);
+      outline-offset: 2px;
     }
     body {
       margin: 0;
@@ -55,6 +64,12 @@
     strong {
       color: var(--text);
     }
+    a {
+      color: var(--link);
+      text-underline-offset: 3px;
+      display: inline-block;
+      min-height: 24px;
+    }
     code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 0.92em;
@@ -77,7 +92,7 @@
   <main>
     <h1>[APP_NAME] — Privacy Policy</h1>
     <p class="meta">
-      <strong>Effective Date:</strong> 4 December 2026 &middot;
+      <strong>Effective Date:</strong> 5 December 2026 &middot;
       <strong>Publisher:</strong> [PUBLISHER_NAME] &middot;
       <strong>Contact:</strong> <code>[SUPPORT_EMAIL]</code>
     </p>
@@ -116,35 +131,43 @@
       <li><strong>Non-Sensitive Scopes Only:</strong> OAuth 2.0 PKCE (or native Credential Manager on supported Android devices) requests only <code>openid</code> and <code>https://www.googleapis.com/auth/drive.appdata</code> so data stays isolated inside your hidden application folder. Broad Drive file-reading or metadata scopes are never requested.</li>
       <li><strong>Client-Side End-to-End Encryption (E2EE):</strong> Synced snippets, preferences, and manifests are encrypted on your device using <strong>Argon2id + XChaCha20-Poly1305</strong> before upload. Browser and PWA sync explicitly refuses weak non-Wasm fallback encryption.</li>
       <li><strong>Pseudonymous Subject Hash:</strong> Sync manifests record only a salted SHA-256 hash (<code>account_sub_hash</code>) of the OpenID subject identifier rather than raw personal names or email addresses.</li>
-      <li><strong>Google API Services User Data Policy:</strong> [APP_NAME]'s use and transfer to any other app of information received from Google APIs adhere strictly to the Google API Services User Data Policy, including the <strong>Limited Use</strong> requirements.</li>
+      <li><strong>Google API Services &amp; Chrome Web Store Limited Use:</strong> [APP_NAME]'s use and transfer to any other app of information received from Google APIs adhere strictly to the Google API Services User Data Policy and Chrome Web Store User Data Policy, including all <strong>Limited Use</strong> requirements.</li>
     </ul>
 
     <h2>4. Platform Storage &amp; Credential Protection</h2>
     <ul>
-      <li><strong>Android, Googlebook &amp; Android XR:</strong> Secrets protected in Android Keystore; <code>allowBackup="false"</code>.</li>
-      <li><strong>iOS, iPadOS, macOS &amp; visionOS:</strong> Credentials stored in Apple Keychain; the iOS/iPadOS Keyboard Extension runs strictly offline (&lt; 30 MB target memory footprint, <code>Allow Full Access</code> disabled).</li>
+      <li><strong>Android, Googlebook &amp; Android XR:</strong> Secrets protected in Android Keystore; <code>allowBackup="false"</code>; cleartext network traffic disabled.</li>
+      <li><strong>iOS, iPadOS, macOS &amp; visionOS:</strong> Credentials stored in Apple Keychain; signed <code>PrivacyInfo.xcprivacy</code> declares zero tracking; the iOS/iPadOS Keyboard Extension runs strictly offline (&lt; 30 MB target memory footprint, <code>Allow Full Access</code> disabled).</li>
       <li><strong>HarmonyOS NEXT:</strong> OAuth/KDF materials protected in <code>@kit.AssetStoreKit</code> backed by HUKS.</li>
       <li><strong>Windows, Linux &amp; BSD Desktops:</strong> Credentials stored in Windows Credential Manager/DPAPI, macOS Keychain, or Freedesktop Secret Service (<code>libsecret</code>).</li>
       <li><strong>ChromeOS, WebExtensions &amp; Web Vault PWA:</strong> Snippets and preferences stored locally in <code>chrome.storage.local</code> / IndexedDB; active OAuth session tokens kept ephemeral in <code>chrome.storage.session</code> or volatile runtime state.</li>
     </ul>
 
-    <h2>5. Australian &amp; International Legal Compliance, Consumer Guarantees &amp; Deletion</h2>
+    <h2>5. Automated Decision-Making, AI Transparency &amp; Cybersecurity (AU APP 1.7&ndash;1.9, EU AI Act Art. 50 &amp; EU CRA Art. 14)</h2>
+    <ul>
+      <li><strong>Australian Automated Decision-Making (APP 1.7&ndash;1.9, commencing 10 December 2026):</strong> [APP_NAME] does <strong>not</strong> collect personal information on publisher servers and does <strong>not</strong> use personal information in any computer program to make or substantially assist automated decisions significantly affecting individual rights or interests.</li>
+      <li><strong>Australian Statutory Tort for Serious Invasions of Privacy (active 10 June 2025):</strong> Zero silent telemetry, zero unauthorized camera, microphone, location, or clipboard scraping, and strict user-initiated opt-in for optional encrypted sync.</li>
+      <li><strong>EU AI Act Article 50 &amp; Gemini API Boundary:</strong> [APP_NAME] performs purely deterministic, user-authored text replacement. It bundles zero cloud AI or Gemini API keys, operates no undisclosed conversational AI system (Art. 50(1)), and generates no synthetic media outputs (Art. 50(2)).</li>
+      <li><strong>EU Cyber Resilience Act (CRA, Art. 14):</strong> Maintained with a deterministic CycloneDX Software Bill of Materials (SBOM) and coordinated 24-hour early-warning / 72-hour vulnerability notification procedures documented in <code>SECURITY.md</code>.</li>
+    </ul>
+
+    <h2>6. Australian &amp; International Legal Compliance, Age Signals, Consumer Guarantees &amp; Deletion</h2>
     <p>
       <strong>[APP_NAME]</strong> is designed to comply with applicable Australian and international
       laws, including:
     </p>
     <ul>
-      <li><strong>Australian Laws:</strong> The <strong>Privacy Act 1988 (Cth)</strong> and Australian Privacy Principles (APPs 1, 3, 5, 8 — noting that if you opt into Google Drive <code>appDataFolder</code> sync, client-encrypted ciphertexts are stored on Google infrastructure globally under your own Google Account — APP 11 security, APPs 12/13 access and erasure, and Part IIIC Notifiable Data Breaches alignment), the <strong>Australian Consumer Law</strong> (Schedule 2 to the <em>Competition and Consumer Act 2010 (Cth)</em>; nothing in this policy or our software license excludes, restricts, or modifies any non-excludable statutory consumer guarantee, right, or remedy), the <strong>Spam Act 2003 (Cth)</strong>, the <strong>Copyright Act 1968 (Cth)</strong>, the <strong>Online Safety Act 2021 (Cth)</strong>, and accessibility principles under the <strong>Disability Discrimination Act 1992 (Cth)</strong>.</li>
-      <li><strong>International Privacy, Consumer &amp; Digital Laws:</strong> EU and UK <strong>GDPR</strong> (Articles 6, 17 erasure, 20 portability, and 25 privacy by design and default), the EU <strong>Digital Services Act (DSA)</strong>, US <strong>COPPA</strong> (zero knowing collection of children's personal information) and California <strong>CCPA/CPRA</strong> (zero sale or cross-context behavioral sharing of personal information), <strong>Singapore PDPA</strong>, <strong>New Zealand Privacy Act 2020</strong>, <strong>Canada PIPEDA</strong>, <strong>Brazil LGPD</strong>, <strong>Japan APPI</strong>, WCAG 2.1 AA / EN 301 549 accessibility standards, and dual open-source licensing (<code>MIT OR Apache-2.0</code>).</li>
+      <li><strong>Australian Laws:</strong> The <strong>Privacy Act 1988 (Cth)</strong> and Australian Privacy Principles (APPs 1, 1.7&ndash;1.9, 3, 5, 8 &mdash; noting that if you opt into Google Drive <code>appDataFolder</code> sync, client-encrypted ciphertexts are stored on Google infrastructure globally under your own Google Account &mdash; APP 11 security, APPs 12/13 access and erasure, Part IIIC Notifiable Data Breaches alignment, and the statutory privacy tort), the <strong>Australian Consumer Law</strong> (Schedule 2 to the <em>Competition and Consumer Act 2010 (Cth)</em>; nothing in this policy or our software license excludes, restricts, or modifies any non-excludable statutory consumer guarantee, right, or remedy), the <strong>Spam Act 2003 (Cth)</strong>, the <strong>Copyright Act 1968 (Cth)</strong>, the <strong>Online Safety Act 2021 (Cth)</strong>, and accessibility principles under the <strong>Disability Discrimination Act 1992 (Cth)</strong>.</li>
+      <li><strong>International Privacy, Accessibility, Age-Signal &amp; Digital Laws:</strong> EU and UK <strong>GDPR</strong> (Articles 6, 17 erasure, 20 portability, and 25 privacy by design and default), the EU <strong>Digital Services Act (DSA)</strong>, the <strong>European Accessibility Act (EAA) / WCAG 2.2 AA / EN 301 549</strong>, US <strong>COPPA</strong> (zero knowing collection of children's personal information), California <strong>CCPA/CPRA</strong> (zero sale or cross-context behavioral sharing), US state OS age-assurance readiness (<strong>Texas SB 2420</strong> and <strong>California AB 1043</strong> via Apple Declared Age Range API and Google Play Age Signals API rather than collecting raw dates of birth or government IDs), <strong>Singapore PDPA</strong>, <strong>New Zealand Privacy Act 2020</strong>, <strong>Canada PIPEDA</strong>, <strong>Brazil LGPD</strong>, <strong>Japan APPI</strong>, and dual open-source licensing (<code>MIT OR Apache-2.0</code>).</li>
     </ul>
     <p>
       Use <strong>Settings &rarr; Account &amp; Google Drive Sync &rarr; Delete Account &amp; Synced Data</strong> inside any client, or follow the standalone instructions on our
       <a href="../account-deletion/index.html">Account &amp; Cloud Data Deletion page</a> (deployed URL: <code>[ACCOUNT_DELETION_URL]</code>).
     </p>
 
-    <h2>6. Trademark Notice &amp; Contact</h2>
+    <h2>7. Trademark Notice &amp; Contact</h2>
     <p>
-      <strong>[APP_NAME]</strong> is an independent software project published by <strong>[PUBLISHER_NAME]</strong> and is not affiliated with, endorsed by, sponsored by, or officially connected with Alphabet Inc., Google LLC (including Google, Google Antigravity, Google Gemini, Google AdSense, Google Ads, Blogger / Blogger.com, YouTube, YouTube Studio, Google Chrome, Chrome Web Store, ChromeOS, Chromebook, Googlebook / Aluminium OS, Android, Android XR, Google Play, Google Drive, Google Cloud, and Google Workspace), Apple Inc., Microsoft Corporation, Mozilla Foundation, Huawei Device Co., Valve Corporation, Samsung Electronics, Onyx International, or the FreeBSD Foundation. All trademarks remain the property of their respective owners. For privacy questions or assistance, contact <code>[SUPPORT_EMAIL]</code>.
+      <strong>[APP_NAME]</strong> is an independent software project published by <strong>[PUBLISHER_NAME]</strong> and is not affiliated with, endorsed by, sponsored by, or officially connected with Alphabet Inc., Google LLC (including Google, Google Antigravity, Google Gemini, Google AdSense, Google AdMob, Google Ads, Blogger / Blogger.com, YouTube, YouTube Studio, Google Chrome, Chrome Web Store, ChromeOS, Chromebook, Googlebook / Aluminium OS, Android, Android XR, Google Play, Google Drive, Google Cloud, and Google Workspace), Apple Inc., Microsoft Corporation, Mozilla Foundation, Huawei Device Co., Valve Corporation, Samsung Electronics, Onyx International, or the FreeBSD Foundation. All trademarks remain the property of their respective owners. For privacy questions or assistance, contact <code>[SUPPORT_EMAIL]</code>.
     </p>
   </main>
 </body>

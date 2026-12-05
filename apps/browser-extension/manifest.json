@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Text Expander — Snippet Vault",
+  "name": "SnipVane — Snippet Vault",
   "version": "0.1.0",
   "description": "Expand text triggers locally with password-field protection and optional end-to-end encrypted Google Drive appDataFolder sync.",
   "incognito": "split",
@@ -20,7 +20,7 @@
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_title": "Text Expander — Snippet Vault",
+    "default_title": "SnipVane — Snippet Vault",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",

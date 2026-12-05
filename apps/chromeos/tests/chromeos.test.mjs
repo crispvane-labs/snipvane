@@ -224,7 +224,7 @@ test("ChromeOS background controller handles IME lifecycle, Undo, OAuth session,
   });
   assert.ok(saved.id);
 
-  const engineId = "text_expander_chromeos_ime";
+  const engineId = "snipvane_chromeos_ime";
   api.imeListeners.onActivate(engineId);
   await new Promise((r) => setTimeout(r, 10));
   api.imeListeners.onFocus({ contextID: 7, type: "text" });

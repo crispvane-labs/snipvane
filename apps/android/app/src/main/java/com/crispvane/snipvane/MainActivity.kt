@@ -1,4 +1,4 @@
-package dev.textexpander.android
+package com.crispvane.snipvane
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -10,11 +10,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import dev.textexpander.android.core.FallbackLocalEngineBridge
-import dev.textexpander.android.core.SnippetRecord
-import dev.textexpander.android.platform.FormFactorDetector
-import dev.textexpander.android.ui.TextExpanderTheme
-import dev.textexpander.android.ui.VaultScreen
+import com.crispvane.snipvane.core.FallbackLocalEngineBridge
+import com.crispvane.snipvane.core.SnippetRecord
+import com.crispvane.snipvane.platform.FormFactorDetector
+import com.crispvane.snipvane.ui.TextExpanderTheme
+import com.crispvane.snipvane.ui.VaultScreen
 
 class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)

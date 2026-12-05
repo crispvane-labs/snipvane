@@ -1,4 +1,4 @@
-# Privacy Policy & Data Handling Notice — Text Expander Extension
+# Privacy Policy & Data Handling Notice — SnipVane Extension
 
 **Effective Date:** 4 December 2026  
 **Publisher:** *[Injected from store release packaging parameters]*  

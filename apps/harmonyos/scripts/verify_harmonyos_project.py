@@ -85,13 +85,13 @@ def check_json5_and_manifest(errors: list[str]) -> None:
     abilities = module.get("abilities", [])
     has_oauth_scheme = any(
         any(
-            any(u.get("scheme") == "dev.textexpander.ohos" for u in skill.get("uris", []))
+            any(u.get("scheme") == "com.crispvane.snipvane" for u in skill.get("uris", []))
             for skill in ab.get("skills", [])
         )
         for ab in abilities
     )
     if not has_oauth_scheme:
-        errors.append("Missing EntryAbility skill URI scheme 'dev.textexpander.ohos' for PKCE callback")
+        errors.append("Missing EntryAbility skill URI scheme 'com.crispvane.snipvane' for PKCE callback")
 
     ext_abilities = module.get("extensionAbilities", [])
     if not any(ext.get("type") == "inputMethod" for ext in ext_abilities):
