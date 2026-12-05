@@ -15,7 +15,7 @@ Security updates and dependency patches are provided for the latest published st
 
 Please **do not** disclose unpatched security vulnerabilities in public GitHub issues, pull requests, discussions, or public app store reviews.
 
-1. Submit a confidential report via **GitHub Private Vulnerability Reporting** (`Security` -> `Advisories` -> `Report a vulnerability`) at https://github.com/crispvane-labs/text-expander/security/advisories/new *(and the corresponding repository URL after final brand-slug lock)*.
+1. Submit a confidential report via **GitHub Private Vulnerability Reporting** (`Security` -> `Advisories` -> `Report a vulnerability`) at https://github.com/crispvane-labs/snipvane/security/advisories/new.
 2. Include the affected platform/runtime (Android, iOS/macOS/visionOS, ChromeOS, Cross-Browser MV3 WebExtension, Web Vault PWA, Windows, Linux/BSD, or HarmonyOS NEXT), version/commit SHA, minimal reproduction steps, and security impact.
 
 ---
