@@ -1,0 +1,281 @@
+#if os(macOS)
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+import Foundation
+import TextExpanderAppleCore
+
+/// System-wide macOS CGEventTap text expander backed by `CompactKeyboardEngine`.
+/// - Passively checks `AXIsProcessTrusted()` and `IsSecureEventInputEnabled()`.
+/// - Automatically suppresses and clears volatile buffers in secure/password fields.
+/// - Tags synthetic replacement events (`0x534E4950`) to prevent recursion loops.
+@MainActor
+public final class GlobalMacExpander: ObservableObject {
+    private static let syntheticEventTag: Int64 = 0x534E_4950
+    private static let utf16ChunkLimit = 20
+
+    @Published public private(set) var isAccessibilityTrusted: Bool = false
+    @Published public private(set) var isTapRunning: Bool = false
+    @Published public private(set) var isPaused: Bool = false
+    @Published public private(set) var isSecureInputActive: Bool = false
+    @Published public private(set) var lastExpansionNotice: String = ""
+
+    private let engine: CompactKeyboardEngine
+    private var eventTap: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
+    private var pollTimer: Timer?
+    private var workspaceObserver: NSObjectProtocol?
+
+    public init(engine: CompactKeyboardEngine) {
+        self.engine = engine
+        refreshSystemStatus()
+
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let bundleID = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+            Task { @MainActor [weak self] in
+                self?.engine.setActiveApp(bundleID)
+            }
+        }
+
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshSystemStatus()
+            }
+        }
+    }
+
+    public func shutdown() {
+        stopEventTap()
+        pollTimer?.invalidate()
+        pollTimer = nil
+        if let observer = workspaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            workspaceObserver = nil
+        }
+    }
+
+    public func refreshSystemStatus() {
+        let trusted = AXIsProcessTrusted()
+        let secure = IsSecureEventInputEnabled()
+        isAccessibilityTrusted = trusted
+        isSecureInputActive = secure
+        engine.setSecureField(secure)
+
+        if trusted && !isPaused && eventTap == nil {
+            startEventTap()
+        } else if !trusted && eventTap != nil {
+            stopEventTap()
+        }
+    }
+
+    public func setPaused(_ paused: Bool) {
+        isPaused = paused
+        engine.setPaused(paused)
+        if paused {
+            lastExpansionNotice = "Global expansion paused."
+        } else {
+            refreshSystemStatus()
+            lastExpansionNotice = isTapRunning
+                ? "Global expansion active."
+                : "Enable Accessibility permission to activate system-wide expansion."
+        }
+    }
+
+    public func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    public func startEventTap() {
+        guard eventTap == nil, AXIsProcessTrusted() else {
+            isTapRunning = (eventTap != nil)
+            return
+        }
+
+        let mask = (1 << CGEventType.keyDown.rawValue)
+            | (1 << CGEventType.leftMouseDown.rawValue)
+            | (1 << CGEventType.rightMouseDown.rawValue)
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: CGEventMask(mask),
+            callback: { _, type, event, userInfo in
+                guard let userInfo else {
+                    return Unmanaged.passUnretained(event)
+                }
+                let expander = Unmanaged<GlobalMacExpander>.fromOpaque(userInfo).takeUnretainedValue()
+                return expander.handleTapEvent(type: type, event: event)
+            },
+            userInfo: refcon
+        ) else {
+            isTapRunning = false
+            lastExpansionNotice = "Could not start global event tap. Check Accessibility permission."
+            return
+        }
+
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+
+        eventTap = tap
+        runLoopSource = source
+        isTapRunning = true
+        lastExpansionNotice = "Global expansion active (password-field protected)."
+    }
+
+    public func stopEventTap() {
+        if let tap = eventTap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        if let source = runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+        eventTap = nil
+        runLoopSource = nil
+        isTapRunning = false
+    }
+
+    private func handleTapEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap = eventTap {
+                CGEvent.tapEnable(tap: tap, enable: true)
+            }
+            return Unmanaged.passUnretained(event)
+        }
+
+        if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag {
+            return Unmanaged.passUnretained(event)
+        }
+
+        if type == .leftMouseDown || type == .rightMouseDown {
+            engine.resetContext()
+            return Unmanaged.passUnretained(event)
+        }
+
+        guard type == .keyDown else {
+            return Unmanaged.passUnretained(event)
+        }
+
+        if isPaused || IsSecureEventInputEnabled() {
+            engine.setSecureField(IsSecureEventInputEnabled())
+            return Unmanaged.passUnretained(event)
+        }
+
+        let flags = event.flags
+        if flags.contains(.maskCommand) || flags.contains(.maskControl) || flags.contains(.maskAlternate) {
+            engine.resetContext()
+            return Unmanaged.passUnretained(event)
+        }
+
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        // Backspace (Delete = 51)
+        if keyCode == Int64(kVK_Delete) {
+            if let undo = engine.processBackspace() {
+                DispatchQueue.main.async { [weak self] in
+                    self?.injectReplacement(
+                        deleteCount: undo.deleteCharacters,
+                        insertText: undo.restoreText,
+                        cursorBack: 0
+                    )
+                    self?.lastExpansionNotice = "Undid last expansion."
+                }
+            }
+            return Unmanaged.passUnretained(event)
+        }
+
+        // Navigation keys reset buffer
+        if keyCode == Int64(kVK_Escape)
+            || keyCode == Int64(kVK_LeftArrow)
+            || keyCode == Int64(kVK_RightArrow)
+            || keyCode == Int64(kVK_UpArrow)
+            || keyCode == Int64(kVK_DownArrow)
+            || keyCode == Int64(kVK_Home)
+            || keyCode == Int64(kVK_End)
+            || keyCode == Int64(kVK_PageUp)
+            || keyCode == Int64(kVK_PageDown)
+        {
+            engine.resetContext()
+            return Unmanaged.passUnretained(event)
+        }
+
+        var length = 0
+        var utf16Chars = [UniChar](repeating: 0, count: 8)
+        event.keyboardGetUnicodeString(maxStringLength: utf16Chars.count, actualStringLength: &length, unicodeString: &utf16Chars)
+        guard length > 0 else {
+            return Unmanaged.passUnretained(event)
+        }
+
+        let typed = String(utf16CodeUnits: utf16Chars, count: length)
+        guard let ch = typed.first else {
+            return Unmanaged.passUnretained(event)
+        }
+
+        let clipboard = NSPasteboard.general.string(forType: .string)
+        let context = AppleMacroContext.current(clipboardText: clipboard)
+        if let action = try? engine.processCharacter(ch, context: context) {
+            DispatchQueue.main.async { [weak self] in
+                self?.injectReplacement(
+                    deleteCount: action.deleteCharacters,
+                    insertText: action.insertText,
+                    cursorBack: action.cursorBackCharacters
+                )
+                self?.lastExpansionNotice = "Expanded \(action.trigger)"
+            }
+        }
+
+        return Unmanaged.passUnretained(event)
+    }
+
+    private func injectReplacement(deleteCount: Int, insertText: String, cursorBack: Int) {
+        guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+
+        // 1. Delete trigger (+ delimiter if wordBoundary)
+        for _ in 0..<deleteCount {
+            postKey(source: source, keyCode: CGKeyCode(kVK_Delete))
+        }
+
+        // 2. Insert replacement text in <= 20 UTF-16 unit chunks
+        let units = Array(insertText.utf16)
+        var offset = 0
+        while offset < units.count {
+            let end = min(offset + Self.utf16ChunkLimit, units.count)
+            let chunk = Array(units[offset..<end])
+            if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+               let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+            {
+                down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
+                up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
+                down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+                up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+                down.post(tap: .cgAnnotatedSessionEventTap)
+                up.post(tap: .cgAnnotatedSessionEventTap)
+            }
+            offset = end
+        }
+
+        // 3. Reposition cursor if `$|` token was used
+        for _ in 0..<cursorBack {
+            postKey(source: source, keyCode: CGKeyCode(kVK_LeftArrow))
+        }
+    }
+
+    private func postKey(source: CGEventSource, keyCode: CGKeyCode) {
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
+        else { return }
+        down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
+        up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
+        down.post(tap: .cgAnnotatedSessionEventTap)
+        up.post(tap: .cgAnnotatedSessionEventTap)
+    }
+}
+#endif

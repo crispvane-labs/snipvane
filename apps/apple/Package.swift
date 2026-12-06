@@ -17,6 +17,10 @@ let package = Package(
             name: "TextExpanderAppleUI",
             targets: ["TextExpanderAppleUI"]
         ),
+        .executable(
+            name: "SnipVane",
+            targets: ["SnipVaneMacApp"]
+        ),
     ],
     targets: [
         .target(
@@ -30,6 +34,11 @@ let package = Package(
             name: "TextExpanderAppleUI",
             dependencies: ["TextExpanderAppleCore"],
             path: "Sources/TextExpanderAppleUI"
+        ),
+        .executableTarget(
+            name: "SnipVaneMacApp",
+            dependencies: ["TextExpanderAppleCore", "TextExpanderAppleUI"],
+            path: "Sources/SnipVaneMacApp"
         ),
         .testTarget(
             name: "TextExpanderAppleCoreTests",

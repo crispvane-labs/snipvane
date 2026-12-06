@@ -60,7 +60,7 @@
   - **Guideline 4.8 (Login Services):** App launches into full **Local-First mode** without an upfront login wall; Google Drive `appDataFolder` sync (`ASWebAuthenticationSession` + PKCE) is optional inside Settings.
   - **Guideline 5.1.1(v) (Account Deletion):** Users can wipe local Keychain/App Group state, revoke OAuth tokens, and delete Drive `appDataFolder` sync objects via one-tap in-app deletion or `[ACCOUNT_DELETION_URL]`.
   - **iOS/iPadOS Keyboard Extension (`UIInputViewController`):** Operates 100% offline with **Allow Full Access = OFF**, reading only compact `TXPX` read-only indexes (`< 30 MB` target resident RAM; handles `didReceiveMemoryWarning()` cleanly). Profile resident allocations in Xcode Instruments before submission.
-  - **visionOS:** Provides floating `SpatialSnippetPickerView` window alongside hardware keyboard `.plist` export.
+  - **visionOS:** Provides floating `SpatialSnippetPickerView` window for quick snippet insertion.
 - **Outside Mac App Store (`drivers/macos-daemon`):** Global `CGEventTap` + `CGEventPost` builds are signed with a **Developer ID Application** certificate, hardened runtime enabled, and **Apple Notarized** (`.dmg` / `.pkg`). Reads `IsSecureEventInputEnabled()` and `AXIsProcessTrusted()` passively without spawning unexpected TCC prompts.
 
 ---

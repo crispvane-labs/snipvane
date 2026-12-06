@@ -45,7 +45,7 @@ async function renderPopup() {
 
   function paintList(query) {
     const q = String(query || "").trim().toLowerCase();
-    listEl.innerHTML = "";
+    listEl.replaceChildren();
     const filtered = (snippets || []).filter(
       (s) =>
         s.enabled !== false &&
