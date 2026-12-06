@@ -284,17 +284,21 @@ final class TextExpanderAppleTests: XCTestCase {
         XCTAssertEqual(vm.entries.first?.trigger, ";custom")
         XCTAssertEqual(vm.entries.first?.replacement, "From custom folder")
 
-        // 5. Inline editing updates the existing .md file in place with new boundary/caseMode
+        // 5. Inline editing updates the existing .md file and renames the file cleanly when trigger changes
         let existing = try XCTUnwrap(vm.entries.first)
         vm.beginEditing(existing)
+        vm.triggerDraft = ";renamed"
         vm.replacementDraft = "Updated inline phrase"
         vm.boundaryDraft = .immediate
         vm.caseModeDraft = .caseInsensitive
         vm.saveDraftSnippet()
         XCTAssertEqual(vm.entries.count, 1)
+        XCTAssertEqual(vm.entries.first?.trigger, ";renamed")
         XCTAssertEqual(vm.entries.first?.replacement, "Updated inline phrase")
         XCTAssertEqual(vm.entries.first?.boundary, .immediate)
         XCTAssertEqual(vm.entries.first?.caseMode, .caseInsensitive)
-        XCTAssertNotNil(vm.markdownFileURL(for: existing.id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: secondFolder.appendingPathComponent("custom.md").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: secondFolder.appendingPathComponent(";renamed.md").path))
+        XCTAssertEqual(vm.markdownFileURL(for: existing.id)?.lastPathComponent, ";renamed.md")
     }
 }

@@ -50,8 +50,9 @@ node --test apps/browser-extension/tests/extension.test.mjs
 python3 apps/browser-extension/scripts/package_cws_zip.py --dry-run
 node --test apps/web-pwa/tests/pwa.test.mjs
 
-# Apple SwiftPM Suite (macOS / iOS / visionOS targets)
+# Apple SwiftPM Suite & Native macOS App / DMG (macOS / iOS / visionOS targets)
 swift test --package-path apps/apple --scratch-path /tmp/txp-apple-build
+./apps/apple/scripts/package_macos_dmg.sh
 
 # Android 16 KB & HarmonyOS NEXT Static + C++17 C-ABI Checks
 bash -n apps/android/scripts/build_rust_android_16kb.sh

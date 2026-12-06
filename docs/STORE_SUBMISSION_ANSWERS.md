@@ -1,6 +1,6 @@
 # SnipVane Store Submission Answer Kit (Copy-Paste Console Reference)
 
-> **Zero-PII Tracked Reference:** This document contains exact, copy-pasteable store console questionnaire answers for **SnipVane** across the **Chrome Web Store**, **Google Play Console**, and **Apple App Store Connect**. Keep personal publisher details outside version control and substitute `[PUBLISHER_NAME]`, `[SUPPORT_EMAIL]`, `[PRIVACY_POLICY_URL]`, `[ACCOUNT_DELETION_URL]`, and `[SUPPORT_URL]` directly in each store console at submission time.
+> **Zero-PII Tracked Reference:** This document contains exact, copy-pasteable store console questionnaire answers for **SnipVane** across the **Chrome Web Store**, **Google Play Console**, and **Apple App Store Connect**. Live public HTTPS legal URLs are deployed at `https://snipvane.pages.dev/privacy/` (`[PRIVACY_POLICY_URL]`) and `https://snipvane.pages.dev/account-deletion/` (`[ACCOUNT_DELETION_URL]`). Keep personal publisher details outside version control and substitute `[PUBLISHER_NAME]` and `[SUPPORT_EMAIL]` directly in each store console at submission time.
 >
 > **Companion Reference:** See [STORE_RELEASE_KITS.md](./STORE_RELEASE_KITS.md) for architecture summaries, legal disclaimers, and HarmonyOS / Desktop / BSD distribution notes.
 
