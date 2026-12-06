@@ -51,16 +51,27 @@ All three candidate marks below are screened specifically against software and c
 
 ---
 
-## 4. Direct Portal Confirmation & Optional TM Headstart Protocol
+## 4. Direct Portal Confirmation & Live IP Australia Audit Record (Verified 7 December 2026)
 
-Before filing public store listings or flipping the repository to Public on https://github.com/crispvane-labs:
+### 4.1 Live Australian Trade Mark Search (ATMS) Results (`search.ipaustralia.gov.au`)
 
-1. **IP Australia TM Checker & ATMS Portal Check:**
-   - Run direct interactive searches in **IP Australia TM Checker** and **ATMS** across Nice **Class 9** and **Class 42** using stem, wildcard, and phonetic queries (for `SnipVane`: `*snip* AND *vane*`, phonetic `SNIP-VAIN`, plus `snapvane` / `snipwain` homophones).
-2. **Domain & Common-Law Lock:**
-   - Register the matching `.com.au` / `.au` / `.com` domain (or subdomain under the primary Crispvane Labs domain) to host live HTTPS `privacy` and `account-deletion` pages.
-3. **Optional Flagship Protection (IP Australia TM Headstart):**
-   - For commercial flagship protection prior to public announcement, lodge a confidential **TM Headstart** assessment (~5 business days examiner feedback on distinctiveness and conflicting earlier marks before public filing).
+Direct read-only searches executed on **7 December 2026** across IP Australia's official ATMS portal returned **zero matching marks** (and zero hits in Nice Class 9 or Class 42):
+
+| Search Type & Query | Result Count | Nice Class 9 / 42 Matches |
+| :--- | :---: | :--- |
+| Quick search: `snipvane` | `0` | None |
+| Quick search: `snip vane` | `0` | None |
+| Quick search: `snapvane` | `0` | None |
+| Advanced search: `snipvane (Part)` | `0` | None |
+| Advanced search: `snip (Part) AND vane (Part)` | `0` | None |
+
+### 4.2 Live IP Australia TM Checker Screening (`ipaustralia.gov.au/tm-checker`)
+
+- **Inputs:** Word/Phrase = `SnipVane`, Nice Class 9 = `software`.
+- **Outcome:** Zero identical marks. IP Australia's broad automated similarity screen surfaced `20` distinct partial-prefix or partial-suffix marks (`SNIIP` 1652088, `RECUVANE` 1534865, `GAINVANE` 2464646, `SNIP DOGGY DOG` 2016342, `Vani` 2237906, `VANT` 2719816, `SNIPEX` 1811369, `Snip 'n' Flip` 2072501, `SNIP HAPPENS` 2710582, `FORVANE` 2662742, `SNIM` 2450858, `SNIPPITYCLICKITS` 2355964, `VANA` 2694236, `SNIPEE` 2106107, `VANVENE` 1911311, `VANETEK` 1875607, `SNP` 2705683, `SNIPT` 2213976, `XVANE` 1586166, `VAYNE` 2353093) — none combining `Snip` + `Vane`.
+- **Remaining Commercial Steps:**
+  1. **Domain & Common-Law Lock:** Register the matching `.com.au` / `.au` / `.com` domain (or subdomain under the primary Crispvane Labs domain) to host live HTTPS `privacy` and `account-deletion` pages.
+  2. **Optional Flagship Protection (IP Australia TM Headstart):** For formal Australian registration, lodge a confidential **TM Headstart** assessment (~5 business days examiner feedback on distinctiveness and the broad similarity flags before public filing).
 
 ---
 
