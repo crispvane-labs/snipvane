@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import ServiceManagement
 import SwiftUI
 import TextExpanderAppleCore
 import TextExpanderAppleUI
@@ -122,6 +123,7 @@ private struct SnipVaneMainView: View {
     @State private var testEngine = CompactKeyboardEngine()
     @State private var isSecondDeleteConfirmPresented: Bool = false
     @State private var deleteConfirmationInput: String = ""
+    @State private var launchAtLoginEnabled: Bool = (SMAppService.mainApp.status == .enabled)
 
     private var filteredEntries: [CompactIndexEntry] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -184,8 +186,24 @@ private struct SnipVaneMainView: View {
                             TextField("Trigger (e.g. ;sig, ;date, ;meet)", text: $model.triggerDraft)
                                 .textFieldStyle(.roundedBorder)
                                 .focused($focusedField, equals: .trigger)
-                            TextField("Replacement (supports {{date}}, {{time}}, {{clipboard}}, $|)", text: $model.replacementDraft)
-                                .textFieldStyle(.roundedBorder)
+                            ZStack(alignment: .topLeading) {
+                                TextEditor(text: $model.replacementDraft)
+                                    .font(.system(.body, design: .monospaced))
+                                    .frame(minHeight: 72, maxHeight: 112)
+                                    .padding(4)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .stroke(.separator, lineWidth: 1)
+                                    )
+                                if model.replacementDraft.isEmpty {
+                                    Text("Replacement phrase (multi-line supported; {{date}}, {{time}}, {{clipboard}}, $|)")
+                                        .font(.caption)
+                                        .foregroundStyle(.tertiary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 9)
+                                        .allowsHitTesting(false)
+                                }
+                            }
                             HStack(spacing: 10) {
                                 Picker("Match", selection: $model.boundaryDraft) {
                                     Text("Word Boundary").tag(AppleTriggerBoundary.wordBoundary)
@@ -335,6 +353,13 @@ private struct SnipVaneMainView: View {
 
                     GroupBox("macOS System Integration & Privacy") {
                         VStack(alignment: .leading, spacing: 10) {
+                            Toggle("Launch SnipVane at Login", isOn: $launchAtLoginEnabled)
+                                .onChange(of: launchAtLoginEnabled) { _, enabled in
+                                    updateLaunchAtLogin(enabled)
+                                }
+
+                            Divider()
+
                             Text(model.statusMessage)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -494,6 +519,21 @@ private struct SnipVaneMainView: View {
         if panel.runModal() == .OK, let selectedURL = panel.url {
             model.changeSnippetsFolder(to: selectedURL)
             folderWatcher.restartWatching()
+        }
+    }
+
+    private func updateLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+                model.statusMessage = "Enabled Launch at Login."
+            } else {
+                try SMAppService.mainApp.unregister()
+                model.statusMessage = "Disabled Launch at Login."
+            }
+        } catch {
+            launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
+            model.statusMessage = "Launch at Login requires running SnipVane from Applications: \(error.localizedDescription)"
         }
     }
 }

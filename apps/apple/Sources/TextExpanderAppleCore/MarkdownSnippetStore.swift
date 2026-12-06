@@ -109,14 +109,35 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
     }
 
     /// Saves a single snippet as its own Markdown file inside the active folder.
+    /// If an existing snippet's trigger was renamed, migrates the file to the new trigger filename cleanly.
     @discardableResult
     public func saveEntry(_ entry: CompactIndexEntry) throws -> URL {
         try ensureFolderExists()
         let dir = folderURL
         let existingURL = lock.withLock { fileByEntryID[entry.id] }
-        let targetURL = existingURL ?? uniqueFileURL(for: entry, in: dir)
+        let desiredStem = Self.sanitizedFilenameStem(from: entry.trigger)
+        let targetURL: URL
+        var oldURLToRemove: URL? = nil
+
+        if let existingURL {
+            let currentStem = existingURL.deletingPathExtension().lastPathComponent
+            if currentStem == desiredStem {
+                targetURL = existingURL
+            } else {
+                targetURL = uniqueFileURL(for: entry, in: dir)
+                if targetURL != existingURL {
+                    oldURLToRemove = existingURL
+                }
+            }
+        } else {
+            targetURL = uniqueFileURL(for: entry, in: dir)
+        }
+
         let markdown = Self.serializeMarkdown(entry)
         try markdown.write(to: targetURL, atomically: true, encoding: .utf8)
+        if let oldURLToRemove, FileManager.default.fileExists(atPath: oldURLToRemove.path) {
+            try? FileManager.default.removeItem(at: oldURLToRemove)
+        }
         lock.withLock {
             fileByEntryID[entry.id] = targetURL
         }
