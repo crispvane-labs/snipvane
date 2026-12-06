@@ -9,8 +9,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ANDROID_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${ANDROID_DIR}/../.." && pwd)"
 
-NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_HOME:-}/ndk/28.0.12433566}"
-if [[ ! -d "${NDK_HOME}" ]]; then
+NDK_HOME="${ANDROID_NDK_HOME:-}"
+if [[ -z "${NDK_HOME}" ]]; then
+  SDK_ROOT="${ANDROID_HOME:-${HOME}/Library/Android/sdk}"
+  if [[ -d "${SDK_ROOT}/ndk" ]]; then
+    NDK_HOME="$(find "${SDK_ROOT}/ndk" -mindepth 1 -maxdepth 1 -type d \( -name '28.*' -o -name '29.*' \) | sort -V | tail -n 1 || true)"
+  fi
+fi
+if [[ -z "${NDK_HOME}" || ! -d "${NDK_HOME}" ]]; then
   echo "Set ANDROID_NDK_HOME to Android NDK r28+ before building native .so libraries." >&2
   exit 2
 fi
@@ -48,7 +54,7 @@ mkdir -p "${JNILIBS}/arm64-v8a" "${JNILIBS}/x86_64"
 cp "target/aarch64-linux-android/release/libtext_expander_ffi.so" "${JNILIBS}/arm64-v8a/"
 cp "target/x86_64-linux-android/release/libtext_expander_ffi.so" "${JNILIBS}/x86_64/"
 
-"${REPO_ROOT}/compliance/scripts/verify_android_16kb_and_size.sh" "${JNILIBS}"
+PATH="${TOOLCHAIN_BIN}:${PATH}" "${REPO_ROOT}/compliance/scripts/verify_android_16kb_and_size.sh" "${JNILIBS}"
 
 if command -v uniffi-bindgen >/dev/null 2>&1; then
   uniffi-bindgen generate \

@@ -35,13 +35,14 @@ if command -v uniffi-bindgen >/dev/null 2>&1; then
 fi
 
 rm -rf "${OUT_DIR}/TextExpanderFFI.xcframework"
+HEADER_ARGS=()
+if compgen -G "${OUT_DIR}/bindings/*.h" >/dev/null; then
+  HEADER_ARGS=(-headers "${OUT_DIR}/bindings")
+fi
 xcodebuild -create-xcframework \
-  -library "${OUT_DIR}/macos/libtext_expander_ffi.a" \
-  -headers "${OUT_DIR}/bindings" \
-  -library "target/aarch64-apple-ios/release/libtext_expander_ffi.a" \
-  -headers "${OUT_DIR}/bindings" \
-  -library "target/aarch64-apple-ios-sim/release/libtext_expander_ffi.a" \
-  -headers "${OUT_DIR}/bindings" \
+  -library "${OUT_DIR}/macos/libtext_expander_ffi.a" "${HEADER_ARGS[@]}" \
+  -library "target/aarch64-apple-ios/release/libtext_expander_ffi.a" "${HEADER_ARGS[@]}" \
+  -library "target/aarch64-apple-ios-sim/release/libtext_expander_ffi.a" "${HEADER_ARGS[@]}" \
   -output "${OUT_DIR}/TextExpanderFFI.xcframework"
 
 echo "Generated ${OUT_DIR}/TextExpanderFFI.xcframework"
