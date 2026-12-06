@@ -48,6 +48,7 @@ client_secret*.json
 /apps/**/oh_modules/
 /apps/**/.hvigor/
 /apps/**/.build/
+/apps/**/.gradle/
 DerivedData/
 *.ipa
 *.apk
