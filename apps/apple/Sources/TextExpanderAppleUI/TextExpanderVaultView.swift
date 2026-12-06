@@ -17,26 +17,46 @@ public final class AppleVaultViewModel: ObservableObject {
     @Published public private(set) var entries: [CompactIndexEntry] = []
     @Published public var triggerDraft: String = ""
     @Published public var replacementDraft: String = ""
+    @Published public var boundaryDraft: AppleTriggerBoundary = .wordBoundary
+    @Published public var caseModeDraft: AppleCaseMode = .exact
+    @Published public private(set) var editingEntryID: UUID? = nil
     @Published public var oauthClientID: String = ""
     @Published public var syncPassphrase: String = ""
     @Published public var statusMessage: String = "Local-First Vault active (offline keyboard ready)"
-    @Published public var exportedPlistPreview: String = ""
     @Published public var isDeleteConfirmPresented: Bool = false
+    @Published public private(set) var snippetsFolderPath: String = ""
 
     public let engine = CompactKeyboardEngine()
     private let keychain: any KeychainBacking
     private let appGroupStore: AppGroupIndexStore
+    public let markdownStore: MarkdownSnippetStore?
 
     public init(
         keychain: any KeychainBacking = AppleKeychainBacking(),
         appGroupStore: AppGroupIndexStore = AppGroupIndexStore(
             containerURL: FileManager.default.temporaryDirectory.appendingPathComponent("txp-apple-group")
-        )
+        ),
+        markdownStore: MarkdownSnippetStore? = nil
     ) {
         self.keychain = keychain
         self.appGroupStore = appGroupStore
+        self.markdownStore = markdownStore
 
-        if let stored = try? appGroupStore.loadEntries(), !stored.isEmpty {
+        if let mdStore = markdownStore {
+            snippetsFolderPath = mdStore.folderURL.path
+            try? mdStore.ensureFolderExists()
+            if let mdEntries = try? mdStore.loadEntries(), !mdEntries.isEmpty {
+                entries = mdEntries
+            } else {
+                let starters = [
+                    CompactIndexEntry(trigger: ";date", replacement: "Today is {{date}}"),
+                    CompactIndexEntry(trigger: ";meet", replacement: "Notes {{date}}:\n- $|"),
+                ]
+                try? mdStore.saveAllEntries(starters)
+                entries = (try? mdStore.loadEntries()) ?? starters
+            }
+            statusMessage = "Loaded \(entries.count) Markdown snippet(s) from \(mdStore.folderURL.lastPathComponent)."
+        } else if let stored = try? appGroupStore.loadEntries(), !stored.isEmpty {
             entries = stored
         } else {
             entries = [
@@ -47,25 +67,114 @@ public final class AppleVaultViewModel: ObservableObject {
         engine.loadEntries(entries)
     }
 
+    public func beginEditing(_ entry: CompactIndexEntry) {
+        editingEntryID = entry.id
+        triggerDraft = entry.trigger
+        replacementDraft = entry.replacement
+        boundaryDraft = entry.boundary
+        caseModeDraft = entry.caseMode
+        statusMessage = "Editing \(entry.trigger)…"
+    }
+
+    public func cancelEditing() {
+        editingEntryID = nil
+        triggerDraft = ""
+        replacementDraft = ""
+        boundaryDraft = .wordBoundary
+        caseModeDraft = .exact
+        statusMessage = "Cancelled editing."
+    }
+
+    public func markdownFileURL(for id: UUID) -> URL? {
+        markdownStore?.fileURL(for: id)
+    }
+
     public func saveDraftSnippet() {
         let cleanTrigger = triggerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTrigger.isEmpty, !replacementDraft.isEmpty else {
             statusMessage = "Enter both a trigger keyword and replacement phrase."
             return
         }
-        let newEntry = CompactIndexEntry(trigger: cleanTrigger, replacement: replacementDraft)
+        let targetID = editingEntryID ?? UUID()
+        let wasEditing = (editingEntryID != nil)
+        let newEntry = CompactIndexEntry(
+            id: targetID,
+            trigger: cleanTrigger,
+            replacement: replacementDraft,
+            boundary: boundaryDraft,
+            caseMode: caseModeDraft
+        )
+        if let mdStore = markdownStore {
+            do {
+                let fileURL = try mdStore.saveEntry(newEntry)
+                entries = (try? mdStore.loadEntries()) ?? (entries + [newEntry])
+                engine.loadEntries(entries)
+                editingEntryID = nil
+                triggerDraft = ""
+                replacementDraft = ""
+                boundaryDraft = .wordBoundary
+                caseModeDraft = .exact
+                try? appGroupStore.writeEntries(entries)
+                statusMessage = wasEditing
+                    ? "Updated \(fileURL.lastPathComponent) in \(mdStore.folderURL.lastPathComponent)."
+                    : "Saved \(fileURL.lastPathComponent) in \(mdStore.folderURL.lastPathComponent)."
+                return
+            } catch {
+                statusMessage = "Failed saving Markdown snippet: \(error)"
+                return
+            }
+        }
+        entries.removeAll { $0.id == targetID }
         entries.append(newEntry)
         entries.sort { $0.trigger < $1.trigger }
         engine.loadEntries(entries)
+        editingEntryID = nil
         triggerDraft = ""
         replacementDraft = ""
+        boundaryDraft = .wordBoundary
+        caseModeDraft = .exact
         exportCompactIndexToAppGroup()
     }
 
     public func deleteEntry(id: UUID) {
+        if let mdStore = markdownStore {
+            try? mdStore.deleteEntry(id: id)
+        }
         entries.removeAll { $0.id == id }
         engine.loadEntries(entries)
         exportCompactIndexToAppGroup()
+    }
+
+    /// Reloads all `.md` files from the active Markdown folder (called automatically by the folder watcher).
+    public func reloadFromMarkdownFolder() {
+        guard let mdStore = markdownStore else { return }
+        do {
+            let refreshed = try mdStore.loadEntries()
+            if refreshed != entries {
+                entries = refreshed
+                engine.loadEntries(entries)
+                try? appGroupStore.writeEntries(entries)
+                statusMessage = "Auto-synced \(entries.count) Markdown snippet(s) from \(mdStore.folderURL.lastPathComponent)."
+            }
+        } catch {
+            statusMessage = "Failed reloading Markdown folder: \(error)"
+        }
+    }
+
+    /// Switches the active Markdown snippets folder, persists the choice, and loads (or initializes) its `.md` files.
+    public func changeSnippetsFolder(to newURL: URL, persistIn userDefaults: UserDefaults? = .standard) {
+        guard let mdStore = markdownStore else { return }
+        do {
+            try mdStore.setFolderURL(newURL, persistIn: userDefaults)
+            snippetsFolderPath = newURL.path
+            let loaded = try mdStore.loadEntries()
+            entries = loaded
+            engine.loadEntries(entries)
+            try? appGroupStore.writeEntries(entries)
+            statusMessage = "Snippets folder changed to \(newURL.path) (\(entries.count) snippet(s))."
+        } catch {
+            statusMessage = "Could not switch snippets folder: \(error)"
+        }
     }
 
     public func exportCompactIndexToAppGroup() {
@@ -74,16 +183,6 @@ public final class AppleVaultViewModel: ObservableObject {
             statusMessage = "Synced \(entries.count) snippet(s) to shared App Group TXPX index."
         } catch {
             statusMessage = "Failed writing TXPX compact index: \(error)"
-        }
-    }
-
-    public func generateSystemPlistPreview() {
-        do {
-            let plistData = try SystemTextReplacementPlistExporter.exportPlistData(entries: entries)
-            exportedPlistPreview = String(data: plistData, encoding: .utf8) ?? ""
-            statusMessage = "Generated Apple System Text Replacement .plist XML."
-        } catch {
-            statusMessage = "Failed generating .plist export: \(error)"
         }
     }
 
@@ -107,12 +206,14 @@ public final class AppleVaultViewModel: ObservableObject {
                 keychain: keychain,
                 appGroupStore: appGroupStore
             )
+            try markdownStore?.wipeAllMarkdownFiles()
             entries = []
             engine.loadEntries([])
             syncPassphrase = ""
-            exportedPlistPreview = ""
             isDeleteConfirmPresented = false
-            statusMessage = "Wiped Keychain credentials and shared App Group TXPX vault."
+            statusMessage = markdownStore != nil
+                ? "Deleted all local Markdown snippets, local cache, and Keychain items."
+                : "Wiped Keychain credentials and shared App Group TXPX vault."
         } catch {
             statusMessage = "Deletion failed: \(error)"
         }
@@ -175,10 +276,7 @@ public struct TextExpanderVaultView: View {
                     }
                 }
 
-                Section("Hardware Keyboard & Cloud Sync (Optional)") {
-                    Button("Export System Text Replacement .plist") {
-                        model.generateSystemPlistPreview()
-                    }
+                Section("Cloud Sync & Privacy (Optional)") {
                     TextField("Google OAuth Client ID (drive.appdata + openid)", text: $model.oauthClientID)
                     SecureField("E2EE Passphrase (Argon2id + XChaCha20)", text: $model.syncPassphrase)
                     Button("Delete Account & Synced Data", role: .destructive) {

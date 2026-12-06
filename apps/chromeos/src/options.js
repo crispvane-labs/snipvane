@@ -51,7 +51,7 @@ async function refreshOptions() {
 
   function renderList() {
     const q = String(searchEl.value || "").trim().toLowerCase();
-    listEl.innerHTML = "";
+    listEl.replaceChildren();
     const active = (snippets || []).filter(
       (s) =>
         !s.deleted &&

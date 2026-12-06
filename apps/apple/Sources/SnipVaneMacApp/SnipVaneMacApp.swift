@@ -1,0 +1,500 @@
+#if os(macOS)
+import AppKit
+import SwiftUI
+import TextExpanderAppleCore
+import TextExpanderAppleUI
+
+@main
+struct SnipVaneMacApp: App {
+    @StateObject private var vaultModel: AppleVaultViewModel
+    @StateObject private var expander: GlobalMacExpander
+    @StateObject private var folderWatcher: MarkdownFolderWatcher
+    @State private var isHelpLegalPresented: Bool = false
+    @State private var helpLegalTab: HelpLegalTab = .help
+
+    init() {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let vaultDir = appSupport.appendingPathComponent("SnipVane", isDirectory: true)
+        let appGroupStore = AppGroupIndexStore(containerURL: vaultDir)
+
+        let snippetsFolder = MarkdownSnippetStore.resolvedInitialFolderURL()
+        let mdStore = MarkdownSnippetStore(folderURL: snippetsFolder)
+        let model = AppleVaultViewModel(
+            keychain: AppleKeychainBacking(),
+            appGroupStore: appGroupStore,
+            markdownStore: mdStore
+        )
+        _vaultModel = StateObject(wrappedValue: model)
+        _expander = StateObject(wrappedValue: GlobalMacExpander(engine: model.engine))
+        _folderWatcher = StateObject(wrappedValue: MarkdownFolderWatcher(store: mdStore) {
+            model.reloadFromMarkdownFolder()
+        })
+    }
+
+    var body: some Scene {
+        WindowGroup("SnipVane") {
+            SnipVaneMainView(
+                model: vaultModel,
+                expander: expander,
+                folderWatcher: folderWatcher,
+                isHelpLegalPresented: $isHelpLegalPresented,
+                helpLegalTab: $helpLegalTab
+            )
+            .frame(minWidth: 800, minHeight: 620)
+        }
+        .defaultSize(width: 900, height: 680)
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About SnipVane") {
+                    helpLegalTab = .about
+                    isHelpLegalPresented = true
+                }
+            }
+            CommandGroup(replacing: .help) {
+                Button("SnipVane Help & Macros") {
+                    helpLegalTab = .help
+                    isHelpLegalPresented = true
+                }
+                .keyboardShortcut("?", modifiers: .command)
+                Button("Privacy & Security Notice") {
+                    helpLegalTab = .privacy
+                    isHelpLegalPresented = true
+                }
+                Button("Legal, Trademark & Licenses") {
+                    helpLegalTab = .legal
+                    isHelpLegalPresented = true
+                }
+            }
+        }
+
+        MenuBarExtra("SnipVane", systemImage: expander.isPaused ? "pause.circle" : "text.badge.checkmark") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("SnipVane — Snippet Vault")
+                    .font(.headline)
+                Text(expander.isTapRunning && !expander.isPaused ? "Global Expansion: Active" : "Global Expansion: Paused / Needs Accessibility")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Divider()
+                ForEach(vaultModel.entries.prefix(12)) { entry in
+                    Button("\(entry.trigger)  →  \(entry.replacement.prefix(28))") {
+                        vaultModel.expandAndCopySnippet(trigger: entry.trigger)
+                    }
+                }
+                Divider()
+                Button(expander.isPaused ? "Resume Global Expansion" : "Pause Global Expansion") {
+                    expander.setPaused(!expander.isPaused)
+                }
+                Button("Open Accessibility Settings…") {
+                    expander.openAccessibilitySettings()
+                }
+                Button("Help, Privacy & Legal…") {
+                    helpLegalTab = .help
+                    isHelpLegalPresented = true
+                    NSApplication.shared.activate(ignoringOtherApps: true)
+                }
+                Divider()
+                Button("Quit SnipVane") {
+                    NSApplication.shared.terminate(nil)
+                }
+                .keyboardShortcut("q")
+            }
+            .padding(6)
+        }
+    }
+}
+
+private enum MainFocusField: Hashable {
+    case trigger
+    case search
+}
+
+private struct SnipVaneMainView: View {
+    @ObservedObject var model: AppleVaultViewModel
+    @ObservedObject var expander: GlobalMacExpander
+    @ObservedObject var folderWatcher: MarkdownFolderWatcher
+    @Binding var isHelpLegalPresented: Bool
+    @Binding var helpLegalTab: HelpLegalTab
+    @FocusState private var focusedField: MainFocusField?
+    @State private var searchQuery: String = ""
+    @State private var testPadText: String = ""
+    @State private var previousTestPad: String = ""
+    @State private var testEngine = CompactKeyboardEngine()
+    @State private var isSecondDeleteConfirmPresented: Bool = false
+    @State private var deleteConfirmationInput: String = ""
+
+    private var filteredEntries: [CompactIndexEntry] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return model.entries }
+        return model.entries.filter {
+            $0.trigger.lowercased().contains(q) || $0.replacement.lowercased().contains(q)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Top Status Header
+            HStack(spacing: 12) {
+                Image(systemName: expander.isTapRunning && !expander.isPaused ? "checkmark.shield.fill" : "shield.lefthalf.filled")
+                    .font(.title2)
+                    .foregroundStyle(expander.isTapRunning && !expander.isPaused ? .green : .orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("SnipVane")
+                        .font(.title3.bold())
+                    Text(statusSubtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !expander.isAccessibilityTrusted {
+                    Button("Enable Global Expansion…") {
+                        expander.openAccessibilitySettings()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                Button(expander.isPaused ? "Resume" : "Pause") {
+                    expander.setPaused(!expander.isPaused)
+                }
+                .buttonStyle(.bordered)
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+                Button("Refresh") {
+                    expander.refreshSystemStatus()
+                }
+                .buttonStyle(.bordered)
+                Button {
+                    helpLegalTab = .help
+                    isHelpLegalPresented = true
+                } label: {
+                    Label("Help & Legal", systemImage: "questionmark.circle")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("Open Help, Privacy, and Legal information")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(.bar)
+
+            Divider()
+
+            HSplitView {
+                // Left Pane: Snippet Creator + List
+                VStack(alignment: .leading, spacing: 12) {
+                    GroupBox(model.editingEntryID == nil ? "New Snippet" : "Edit Snippet") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("Trigger (e.g. ;sig, ;date, ;meet)", text: $model.triggerDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .focused($focusedField, equals: .trigger)
+                            TextField("Replacement (supports {{date}}, {{time}}, {{clipboard}}, $|)", text: $model.replacementDraft)
+                                .textFieldStyle(.roundedBorder)
+                            HStack(spacing: 10) {
+                                Picker("Match", selection: $model.boundaryDraft) {
+                                    Text("Word Boundary").tag(AppleTriggerBoundary.wordBoundary)
+                                    Text("Immediate").tag(AppleTriggerBoundary.immediate)
+                                    Text("Delimiter").tag(AppleTriggerBoundary.delimiter)
+                                }
+                                .pickerStyle(.menu)
+                                .frame(maxWidth: 185)
+                                Picker("Case", selection: $model.caseModeDraft) {
+                                    Text("Exact").tag(AppleCaseMode.exact)
+                                    Text("Ignore Case").tag(AppleCaseMode.caseInsensitive)
+                                    Text("Match Case").tag(AppleCaseMode.propagateCase)
+                                }
+                                .pickerStyle(.menu)
+                                .frame(maxWidth: 165)
+                            }
+                            HStack {
+                                Button(model.editingEntryID == nil ? "Save Snippet" : "Update Snippet") {
+                                    model.saveDraftSnippet()
+                                    testEngine.loadEntries(model.entries)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                if model.editingEntryID != nil {
+                                    Button("Cancel Edit") {
+                                        model.cancelEditing()
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                                Spacer()
+                                Text("\(model.entries.count) active")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(6)
+                    }
+
+                    TextField("Search snippets… (⌘F)", text: $searchQuery)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($focusedField, equals: .search)
+
+                    List {
+                        ForEach(filteredEntries) { entry in
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.trigger)
+                                        .font(.system(.headline, design: .monospaced))
+                                    Text(entry.replacement)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                                Spacer()
+                                Button("Copy") {
+                                    model.expandAndCopySnippet(trigger: entry.trigger)
+                                }
+                                .buttonStyle(.bordered)
+                                Button {
+                                    model.beginEditing(entry)
+                                    focusedField = .trigger
+                                } label: {
+                                    Image(systemName: "pencil")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Edit snippet")
+                                .accessibilityLabel("Edit snippet \(entry.trigger)")
+                                Button {
+                                    if let fileURL = model.markdownFileURL(for: entry.id) {
+                                        NSWorkspace.shared.open(fileURL)
+                                    }
+                                } label: {
+                                    Image(systemName: "doc.text")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Open .md file in default editor")
+                                .accessibilityLabel("Open Markdown file for \(entry.trigger)")
+                                Button(role: .destructive) {
+                                    model.deleteEntry(id: entry.id)
+                                    testEngine.loadEntries(model.entries)
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Delete snippet")
+                                .accessibilityLabel("Delete snippet \(entry.trigger)")
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                    .listStyle(.inset(alternatesRowBackgrounds: true))
+                }
+                .padding(14)
+                .frame(minWidth: 380)
+
+                // Right Pane: Interactive Test Pad + System Export + Privacy
+                VStack(alignment: .leading, spacing: 14) {
+                    GroupBox("Live Test Pad (Type a trigger + space, e.g. ;date )") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextEditor(text: $testPadText)
+                                .font(.system(.body, design: .monospaced))
+                                .frame(minHeight: 140)
+                                .onChange(of: testPadText) { _, newValue in
+                                    handleTestPadChange(newValue)
+                                }
+                            HStack {
+                                Text("Works immediately offline even before granting Accessibility.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Clear") {
+                                    testPadText = ""
+                                    previousTestPad = ""
+                                    testEngine.resetContext()
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                        .padding(6)
+                    }
+
+                    GroupBox("Snippets Folder (Markdown Files)") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(model.snippetsFolderPath)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .lineLimit(2)
+                            HStack(spacing: 8) {
+                                Button("Change Folder…") {
+                                    chooseSnippetsFolder()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                Button("Reveal in Finder") {
+                                    if let url = model.markdownStore?.folderURL {
+                                        try? model.markdownStore?.ensureFolderExists()
+                                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                Spacer()
+                            }
+                            Text("Each snippet is saved as an individual .md file. Adding or editing any .md file in this folder automatically updates SnipVane.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(6)
+                    }
+
+                    GroupBox("macOS System Integration & Privacy") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(model.statusMessage)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+
+                            if !expander.lastExpansionNotice.isEmpty {
+                                Text(expander.lastExpansionNotice)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            HStack {
+                                Spacer()
+                                Button("Delete All Local Snippets & Cache", role: .destructive) {
+                                    model.isDeleteConfirmPresented = true
+                                }
+                            }
+                        }
+                        .padding(6)
+                    }
+
+                    Spacer()
+                }
+                .padding(14)
+                .frame(minWidth: 320)
+            }
+        }
+        .onAppear {
+            testEngine.loadEntries(model.entries)
+            expander.refreshSystemStatus()
+        }
+        .onChange(of: model.entries) { _, updated in
+            testEngine.loadEntries(updated)
+        }
+        .background {
+            Group {
+                Button("") { focusedField = .trigger }
+                    .keyboardShortcut("n", modifiers: .command)
+                Button("") { focusedField = .search }
+                    .keyboardShortcut("f", modifiers: .command)
+            }
+            .opacity(0)
+            .allowsHitTesting(false)
+        }
+        .sheet(isPresented: $isHelpLegalPresented) {
+            HelpAndLegalView(
+                model: model,
+                expander: expander,
+                selectedTab: $helpLegalTab,
+                onDismiss: { isHelpLegalPresented = false }
+            )
+        }
+        .alert("Delete All Local Snippets & Cache?", isPresented: $model.isDeleteConfirmPresented) {
+            Button("Continue…", role: .destructive) {
+                deleteConfirmationInput = ""
+                isSecondDeleteConfirmPresented = true
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This will permanently delete all .md snippet files in \(model.snippetsFolderPath), clear the local cache, and remove any stored Keychain items. You will be asked to confirm in a second step.")
+        }
+        .sheet(isPresented: $isSecondDeleteConfirmPresented) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.title2)
+                        .foregroundStyle(.red)
+                    Text("Final Confirmation Required")
+                        .font(.headline)
+                }
+
+                Text("Type \"Delete\" (case sensitive) below to permanently execute Delete All Local Snippets & Cache. All .md files in your selected SnipVane folder and local cache will be erased and cannot be undone.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(model.snippetsFolderPath)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+
+                TextField("Type Delete (case sensitive)", text: $deleteConfirmationInput)
+                    .textFieldStyle(.roundedBorder)
+
+                HStack {
+                    Button("Cancel") {
+                        deleteConfirmationInput = ""
+                        isSecondDeleteConfirmPresented = false
+                    }
+                    .keyboardShortcut(.cancelAction)
+
+                    Spacer()
+
+                    Button("Delete All Local Snippets & Cache", role: .destructive) {
+                        guard deleteConfirmationInput == "Delete" else { return }
+                        model.deleteAccountAndSyncedData()
+                        testEngine.loadEntries([])
+                        deleteConfirmationInput = ""
+                        isSecondDeleteConfirmPresented = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .disabled(deleteConfirmationInput != "Delete")
+                }
+            }
+            .padding(20)
+            .frame(width: 460)
+        }
+    }
+
+    private var statusSubtitle: String {
+        if expander.isSecureInputActive {
+            return "Password / Secure Input detected — expansion paused automatically"
+        }
+        if expander.isPaused {
+            return "Paused — local vault & Test Pad remain available"
+        }
+        if expander.isTapRunning {
+            return "Global macOS expansion active (password-field protected)"
+        }
+        return "Local-First Vault ready — grant Accessibility in System Settings for system-wide expansion"
+    }
+
+    private func handleTestPadChange(_ newValue: String) {
+        guard newValue.count == previousTestPad.count + 1,
+              newValue.hasPrefix(previousTestPad),
+              let added = newValue.last
+        else {
+            previousTestPad = newValue
+            testEngine.resetContext()
+            return
+        }
+
+        let context = AppleMacroContext.current(clipboardText: NSPasteboard.general.string(forType: .string))
+        if let action = try? testEngine.processCharacter(added, context: context) {
+            let dropCount = min(action.deleteCharacters, newValue.count)
+            let updated = String(newValue.dropLast(dropCount)) + action.insertText
+            previousTestPad = updated
+            testPadText = updated
+            return
+        }
+        previousTestPad = newValue
+    }
+
+    private func chooseSnippetsFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose SnipVane Snippets Folder"
+        panel.prompt = "Use Folder"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if let currentURL = model.markdownStore?.folderURL {
+            panel.directoryURL = currentURL
+        }
+        if panel.runModal() == .OK, let selectedURL = panel.url {
+            model.changeSnippetsFolder(to: selectedURL)
+            folderWatcher.restartWatching()
+        }
+    }
+}
+#endif

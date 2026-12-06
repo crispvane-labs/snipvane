@@ -143,23 +143,6 @@ final class TextExpanderAppleTests: XCTestCase {
         }
     }
 
-    func testSystemTextReplacementPlistExport() throws {
-        let entries = [
-            CompactIndexEntry(trigger: ";addr", replacement: "100 Sample Street"),
-            CompactIndexEntry(trigger: ";macro", replacement: "Today {{date}}"),
-        ]
-        let plistData = try SystemTextReplacementPlistExporter.exportPlistData(entries: entries)
-        let parsed = try PropertyListSerialization.propertyList(
-            from: plistData,
-            options: [],
-            format: nil
-        ) as? [[String: String]]
-
-        XCTAssertEqual(parsed?.count, 1)
-        XCTAssertEqual(parsed?.first?["shortcut"], ";addr")
-        XCTAssertEqual(parsed?.first?["phrase"], "100 Sample Street")
-    }
-
     func testAppleAuthCoordinatorPkceScopesCsrfJwtAndAccountWipe() throws {
         let pkce = try AppleAuthCoordinator.generatePkcePair()
         let expectedDigest = Data(SHA256.hash(data: Data(pkce.codeVerifier.utf8)))
@@ -246,11 +229,72 @@ final class TextExpanderAppleTests: XCTestCase {
         XCTAssertTrue(vm.entries.contains { $0.trigger == ";test" })
         XCTAssertEqual(try store.loadEntries()?.contains { $0.trigger == ";test" }, true)
 
-        vm.generateSystemPlistPreview()
-        XCTAssertTrue(vm.exportedPlistPreview.contains(";test"))
-
         vm.deleteAccountAndSyncedData()
         XCTAssertTrue(vm.entries.isEmpty)
         XCTAssertNil(try store.loadEntries())
+    }
+
+    @MainActor
+    func testMarkdownSnippetStoreIndividualFilesAutoReloadAndFolderSwitch() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("txp-md-test-\(UUID().uuidString)")
+        let firstFolder = rootDir.appendingPathComponent("SnipVane", isDirectory: true)
+        let secondFolder = rootDir.appendingPathComponent("CustomSnippets", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let appGroupDir = rootDir.appendingPathComponent("group", isDirectory: true)
+        let mdStore = MarkdownSnippetStore(folderURL: firstFolder)
+        let vm = AppleVaultViewModel(
+            keychain: InMemoryKeychainBacking(),
+            appGroupStore: AppGroupIndexStore(containerURL: appGroupDir),
+            markdownStore: mdStore
+        )
+
+        // 1. Folder auto-created with individual starter .md files
+        XCTAssertTrue(FileManager.default.fileExists(atPath: firstFolder.path))
+        let initialFiles = try FileManager.default.contentsOfDirectory(at: firstFolder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "md" }
+        XCTAssertEqual(initialFiles.count, 2)
+
+        // 2. Saving a snippet creates its own .md file
+        vm.triggerDraft = ";hello"
+        vm.replacementDraft = "Hello from Markdown!"
+        vm.saveDraftSnippet()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: firstFolder.appendingPathComponent(";hello.md").path))
+
+        // 3. Adding a brand-new plain .md file directly on disk auto-reloads into the app & engine
+        let droppedURL = firstFolder.appendingPathComponent(";dropped.md")
+        try "Auto-detected plain markdown snippet\n".write(to: droppedURL, atomically: true, encoding: .utf8)
+        vm.reloadFromMarkdownFolder()
+        XCTAssertTrue(vm.entries.contains { $0.trigger == ";dropped" && $0.replacement == "Auto-detected plain markdown snippet" })
+
+        let expanded = try vm.engine.expandByTrigger(";dropped", context: .current())
+        XCTAssertEqual(expanded?.text, "Auto-detected plain markdown snippet")
+
+        // 4. Switching folder loads .md files from the newly chosen folder
+        try FileManager.default.createDirectory(at: secondFolder, withIntermediateDirectories: true)
+        try "---\ntrigger: ;custom\n---\nFrom custom folder\n".write(
+            to: secondFolder.appendingPathComponent("custom.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        vm.changeSnippetsFolder(to: secondFolder, persistIn: nil)
+        XCTAssertEqual(vm.snippetsFolderPath, secondFolder.path)
+        XCTAssertEqual(vm.entries.count, 1)
+        XCTAssertEqual(vm.entries.first?.trigger, ";custom")
+        XCTAssertEqual(vm.entries.first?.replacement, "From custom folder")
+
+        // 5. Inline editing updates the existing .md file in place with new boundary/caseMode
+        let existing = try XCTUnwrap(vm.entries.first)
+        vm.beginEditing(existing)
+        vm.replacementDraft = "Updated inline phrase"
+        vm.boundaryDraft = .immediate
+        vm.caseModeDraft = .caseInsensitive
+        vm.saveDraftSnippet()
+        XCTAssertEqual(vm.entries.count, 1)
+        XCTAssertEqual(vm.entries.first?.replacement, "Updated inline phrase")
+        XCTAssertEqual(vm.entries.first?.boundary, .immediate)
+        XCTAssertEqual(vm.entries.first?.caseMode, .caseInsensitive)
+        XCTAssertNotNil(vm.markdownFileURL(for: existing.id))
     }
 }
