@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self';"
+    />
+    <meta name="theme-color" content="#0f172a" />
+    <title>SnipVane — Universal Snippet Vault</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="brand">
+          <img src="./icons/icon.svg" alt="" width="40" height="40" />
+          <div>
+            <h1>Universal Snippet Vault</h1>
+            <p>Zero-backend encrypted snippets, offline sandbox &amp; Drive appDataFolder sync</p>
+          </div>
+        </div>
+        <div class="status-pills" aria-live="polite">
+          <span id="engine-status-badge" class="pill">Engine: Loading...</span>
+          <span id="crypto-status-badge" class="pill">Crypto: Checking...</span>
+          <span id="storage-status-badge" class="pill">Storage: Initializing...</span>
+          <span id="sync-status-badge" class="pill">Sync: Local Only</span>
+        </div>
+      </div>
+    </header>
+
+    <nav class="tab-nav" aria-label="Workspace sections">
+      <div class="tab-nav-inner" role="tablist">
+        <button
+          id="tab-btn-vault"
+          class="tab-btn"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="panel-vault"
+          data-tab="vault"
+        >
+          Vault
+        </button>
+        <button
+          id="tab-btn-sandbox"
+          class="tab-btn"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-sandbox"
+          data-tab="sandbox"
+        >
+          Expansion Sandbox
+        </button>
+        <button
+          id="tab-btn-conflicts"
+          class="tab-btn"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-conflicts"
+          data-tab="conflicts"
+        >
+          Conflicts <span id="conflict-count-badge">(0)</span>
+        </button>
+        <button
+          id="tab-btn-sync"
+          class="tab-btn"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-sync"
+          data-tab="sync"
+        >
+          Sync &amp; Account
+        </button>
+      </div>
+    </nav>
+
+    <main class="main-wrap">
+      <div id="status-banner" class="banner banner-info hidden" role="status"></div>
+
+      <section id="panel-vault" role="tabpanel" aria-labelledby="tab-btn-vault">
+        <div class="grid-two">
+          <div class="card">
+            <div class="toolbar">
+              <input
+                id="vault-search"
+                type="search"
+                placeholder="Filter by trigger, replacement, folder, or tag..."
+                aria-label="Filter snippets"
+              />
+              <button id="new-snippet-btn" class="btn btn-primary" type="button">
+                + New Snippet
+              </button>
+              <button id="export-json-btn" class="btn" type="button">
+                Export JSON
+              </button>
+              <button id="export-enc-btn" class="btn" type="button">
+                Encrypted Backup
+              </button>
+              <label class="btn" for="import-json-input">Import JSON</label>
+              <input id="import-json-input" class="hidden" type="file" accept=".json,application/json" />
+            </div>
+
+            <div class="toolbar">
+              <label for="compact-platform-select" class="meta-note">Compact Index target:</label>
+              <select id="compact-platform-select" aria-label="Compact index platform">
+                <option value="webpwa">WebPwa</option>
+                <option value="chromeos">ChromeOs</option>
+                <option value="googlebook">GoogleBook</option>
+                <option value="webextension">WebExtension</option>
+                <option value="macos">MacOs</option>
+                <option value="windows">Windows</option>
+                <option value="linux">Linux</option>
+                <option value="android">Android</option>
+                <option value="ios">IOs</option>
+                <option value="ipados">IPadOs</option>
+                <option value="harmonyos">HarmonyOs</option>
+              </select>
+              <button id="export-compact-btn" class="btn btn-sm" type="button">
+                Download .bin
+              </button>
+            </div>
+
+            <ul id="snippet-list" class="snippet-list"></ul>
+          </div>
+
+          <div class="card">
+            <h2 id="editor-heading">Create Snippet</h2>
+            <form id="snippet-form">
+              <input id="snippet-id" type="hidden" />
+              <div class="field">
+                <label for="snippet-trigger">Trigger keyword</label>
+                <input
+                  id="snippet-trigger"
+                  type="text"
+                  class="mono"
+                  required
+                  placeholder=";sig or /meet"
+                />
+              </div>
+              <div class="field">
+                <label for="snippet-replacement">Replacement phrase (supports macros)</label>
+                <textarea
+                  id="snippet-replacement"
+                  rows="5"
+                  required
+                  placeholder="Best regards,&#10;Team — {{date}} $|"
+                ></textarea>
+                <div class="macro-bar" aria-label="Insert macro">
+                  <button class="btn btn-sm macro-btn" type="button" data-macro="{{date}}">{{date}}</button>
+                  <button class="btn btn-sm macro-btn" type="button" data-macro="{{time}}">{{time}}</button>
+                  <button class="btn btn-sm macro-btn" type="button" data-macro="{{clipboard}}">{{clipboard}}</button>
+                  <button class="btn btn-sm macro-btn" type="button" data-macro="$|">$| Cursor</button>
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="snippet-boundary">Trigger boundary</label>
+                  <select id="snippet-boundary">
+                    <option value="WordBoundary">WordBoundary</option>
+                    <option value="Immediate">Immediate</option>
+                    <option value="Delimiter">Delimiter</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="snippet-case-mode">Case mode</label>
+                  <select id="snippet-case-mode">
+                    <option value="Exact">Exact</option>
+                    <option value="CaseInsensitive">CaseInsensitive</option>
+                    <option value="PropagateCase">PropagateCase</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="snippet-folder">Folder</label>
+                  <input id="snippet-folder" type="text" placeholder="General" />
+                </div>
+                <div class="field">
+                  <label for="snippet-tags">Tags (comma-separated)</label>
+                  <input id="snippet-tags" type="text" placeholder="email, work" />
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="snippet-app-exclusions">App exclusions (comma-separated)</label>
+                  <input id="snippet-app-exclusions" type="text" placeholder="1password, bitwarden" />
+                </div>
+                <div class="field">
+                  <label for="snippet-platform-exclusions">Platform exclusions</label>
+                  <input
+                    id="snippet-platform-exclusions"
+                    type="text"
+                    placeholder="WebExtension, IOs"
+                  />
+                </div>
+              </div>
+              <div class="checkbox-row">
+                <label>
+                  <input id="snippet-enabled" type="checkbox" checked />
+                  Enabled
+                </label>
+              </div>
+              <div class="toolbar">
+                <button id="save-snippet-btn" class="btn btn-primary" type="submit">
+                  Save Snippet
+                </button>
+                <button id="reset-editor-btn" class="btn" type="button">
+                  Clear
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-sandbox" class="hidden" role="tabpanel" aria-labelledby="tab-btn-sandbox">
+        <div class="grid-two">
+          <div class="card">
+            <h2>Live Expansion Sandbox</h2>
+            <p class="meta-note">
+              Type inside the sandbox to simulate character-by-character expansion with a volatile
+              64-character rolling buffer, platform/app exclusions, secure-field blocking, and
+              backspace undo.
+            </p>
+            <div class="field-row">
+              <div class="field">
+                <label for="sandbox-platform">Simulated platform</label>
+                <select id="sandbox-platform">
+                  <option value="WebPwa">WebPwa</option>
+                  <option value="ChromeOs">ChromeOs</option>
+                  <option value="GoogleBook">GoogleBook</option>
+                  <option value="MacOs">MacOs</option>
+                  <option value="Windows">Windows</option>
+                  <option value="Linux">Linux</option>
+                  <option value="Android">Android</option>
+                  <option value="IOs">IOs</option>
+                  <option value="IPadOs">IPadOs</option>
+                  <option value="HarmonyOs">HarmonyOs</option>
+                  <option value="WebExtension">WebExtension</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="sandbox-app-id">Simulated active app ID</label>
+                <input id="sandbox-app-id" type="text" placeholder="docs.example" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="sandbox-clipboard">Simulated {{clipboard}} value</label>
+              <input id="sandbox-clipboard" type="text" value="ClipBoard Sample" />
+            </div>
+            <div class="checkbox-row">
+              <label><input id="sandbox-paused" type="checkbox" /> Pause expansion</label>
+              <label><input id="sandbox-secure" type="checkbox" /> Simulate password/secure field</label>
+              <label><input id="sandbox-undo-enabled" type="checkbox" checked /> Undo on Backspace</label>
+            </div>
+            <div class="field">
+              <label for="sandbox-input">Type here (e.g. ";date " or ";hello ")</label>
+              <textarea
+                id="sandbox-input"
+                rows="6"
+                placeholder="Type a trigger followed by space or delimiter..."
+              ></textarea>
+            </div>
+            <div class="toolbar">
+              <select id="sandbox-trigger-select" aria-label="Direct trigger picker"></select>
+              <button id="sandbox-direct-expand-btn" class="btn btn-primary" type="button">
+                Insert Selected Trigger
+              </button>
+              <button id="sandbox-reset-btn" class="btn" type="button">Reset Sandbox</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Expansion Trace</h2>
+            <p class="meta-note">Recent trigger matches, cursor placement hints, and undo actions.</p>
+            <ul id="sandbox-log" class="log-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-conflicts" class="hidden" role="tabpanel" aria-labelledby="tab-btn-conflicts">
+        <div class="card">
+          <h2>HLC Last-Write-Wins Conflict History</h2>
+          <p class="meta-note">
+            No snippet edits are silently lost. When concurrent edits collide across devices, both
+            versions are preserved here so you can review or restore a superseded phrase.
+          </p>
+          <ul id="conflict-list" class="conflict-list"></ul>
+        </div>
+      </section>
+
+      <section id="panel-sync" class="hidden" role="tabpanel" aria-labelledby="tab-btn-sync">
+        <div class="grid-two">
+          <div class="card">
+            <h2>Google Drive appDataFolder (PKCE + E2EE)</h2>
+            <p class="meta-note">
+              OAuth 2.0 PKCE requests strictly Non-Sensitive scopes:
+              <code>openid</code> and <code>https://www.googleapis.com/auth/drive.appdata</code>.
+              All snippet data is encrypted client-side before upload when Rust Wasm E2EE is loaded.
+            </p>
+            <div class="field">
+              <label for="oauth-client-id">Google OAuth Client ID (Web / PKCE)</label>
+              <input
+                id="oauth-client-id"
+                type="text"
+                placeholder="your-client-id.apps.googleusercontent.com"
+              />
+            </div>
+            <div class="field">
+              <label for="oauth-redirect-uri">Redirect URI (register in Google Cloud Console)</label>
+              <input id="oauth-redirect-uri" type="text" class="mono" readonly />
+            </div>
+            <div class="field">
+              <label for="e2ee-passphrase">Sync E2EE passphrase (held in memory only)</label>
+              <input
+                id="e2ee-passphrase"
+                type="password"
+                autocomplete="off"
+                placeholder="Enter passphrase for Argon2id + XChaCha20-Poly1305"
+              />
+            </div>
+            <div class="toolbar">
+              <button id="oauth-signin-btn" class="btn btn-primary" type="button">
+                Sign in with Google
+              </button>
+              <button id="oauth-signout-btn" class="btn" type="button" disabled>
+                Disconnect &amp; Revoke
+              </button>
+            </div>
+            <div class="toolbar">
+              <button id="sync-now-btn" class="btn btn-primary" type="button" disabled>
+                Sync Now
+              </button>
+              <button id="compact-now-btn" class="btn" type="button" disabled>
+                Compact Cloud Deltas
+              </button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Sync Telemetry &amp; Device State</h2>
+            <pre id="sync-meta-readout" class="snippet-preview">No active sync session.</pre>
+
+            <div class="card danger-zone">
+              <h3>Account &amp; Synced Data Deletion</h3>
+              <p class="meta-note">
+                Deletes all encrypted files in your Google Drive <code>appDataFolder</code>,
+                revokes the active OAuth token, clears volatile memory keys, and wipes local
+                IndexedDB vault storage in one step.
+              </p>
+              <button id="delete-account-btn" class="btn btn-danger" type="button">
+                Delete Account &amp; Synced Data
+              </button>
+              <div id="delete-confirm-box" class="confirm-box hidden">
+                <p>
+                  This permanently erases local snippets, conflict logs, and Drive
+                  <code>appDataFolder</code> sync objects for this app.
+                </p>
+                <div class="toolbar">
+                  <button id="confirm-delete-btn" class="btn btn-danger" type="button">
+                    Confirm Permanent Wipe
+                  </button>
+                  <button id="cancel-delete-btn" class="btn" type="button">
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      Zero telemetry · Zero external CDNs · Zero PII stored in unencrypted manifests · Offline-ready
+      Progressive Web App
+    </footer>
+
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "name": "SnipVane Universal Snippet Vault",
+  "short_name": "Snippet Vault",
+  "description": "Zero-backend client-side encrypted snippet vault, expansion sandbox, and Google Drive appDataFolder sync.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

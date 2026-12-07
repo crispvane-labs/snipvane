@@ -1,0 +1,63 @@
+# Cross-compilation configuration template for Android, Googlebook (Aluminium OS),
+# Android XR, HarmonyOS NEXT, Windows/Linux ARM64, FreeBSD, and WebAssembly targets.
+#
+# Do NOT embed personal filesystem paths or local usernames in this tracked file.
+# Set linker environment variables in your local shell or CI runner.
+
+# ---------------------------------------------------------------------------
+# 1. Android Mobile/Tablet, Googlebook (Aluminium OS) & Android XR — NDK r28+
+# ---------------------------------------------------------------------------
+# Googlebook runs natively on both arm64-v8a (aarch64-linux-android) and x86_64
+# (x86_64-linux-android). Use Android NDK r28 or newer, which enables 16 KB ELF
+# segment alignment by default for Google Play compliance.
+#
+# Local shell / CI linker env examples:
+#   CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=/path/to/ndk/r28/toolchains/llvm/prebuilt/.../aarch64-linux-android26-clang
+#   CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=/path/to/ndk/r28/toolchains/llvm/prebuilt/.../x86_64-linux-android26-clang
+#
+# If temporarily compiling with NDK r27 or older, uncomment to enforce 16 KB alignment:
+# [target.aarch64-linux-android]
+# rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+#
+# [target.x86_64-linux-android]
+# rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+#
+# [target.armv7-linux-androideabi]
+# rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+
+# ---------------------------------------------------------------------------
+# 2. HarmonyOS NEXT (HarmonyOS 5 / 6) — Official Tier 2 OHOS Targets
+# ---------------------------------------------------------------------------
+# Install targets:
+#   rustup target add aarch64-unknown-linux-ohos x86_64-unknown-linux-ohos
+# Set HarmonyOS NDK root (from DevEco Studio NEXT) and linker env vars in shell/CI:
+#   export OHOS_NDK_HOME=/path/to/ohos-sdk/default/openharmony
+#   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER=/path/to/ohos-clang-aarch64-wrapper
+#   CARGO_TARGET_X86_64_UNKNOWN_LINUX_OHOS_LINKER=/path/to/ohos-clang-x86_64-wrapper
+#
+# [target.aarch64-unknown-linux-ohos]
+# rustflags = ["-C", "link-arg=-Wl,-z,relro,-z,now"]
+#
+# [target.x86_64-unknown-linux-ohos]
+# rustflags = ["-C", "link-arg=-Wl,-z,relro,-z,now"]
+
+# ---------------------------------------------------------------------------
+# 3. ARM64 Desktop & BSD Targets (Windows ARM64, Linux ARM64, FreeBSD)
+# ---------------------------------------------------------------------------
+# Windows ARM64 (Snapdragon X / Copilot+ PCs, native TSF DLLs):
+#   rustup target add aarch64-pc-windows-msvc
+#   cargo build --release --target aarch64-pc-windows-msvc
+#
+# Linux ARM64 (Apple Silicon VMs / Asahi Linux / ARM laptops / SteamOS ARM):
+#   rustup target add aarch64-unknown-linux-gnu
+#   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+#
+# FreeBSD Desktop (X11 / Wayland without Linux-only evdev/uinput):
+#   rustup target add x86_64-unknown-freebsd
+
+# ---------------------------------------------------------------------------
+# 4. Cross-Browser MV3 WebExtensions, ChromeOS & Web Vault PWA (Wasm)
+# ---------------------------------------------------------------------------
+# Install target & build via wasm-pack:
+#   rustup target add wasm32-unknown-unknown
+#   wasm-pack build core/wasm --target web --release

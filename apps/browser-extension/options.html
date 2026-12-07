@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SnipVane — Vault, Permissions &amp; Sync Options</title>
+    <link rel="stylesheet" href="./options.css" />
+  </head>
+  <body>
+    <header class="opt-header">
+      <div class="header-inner">
+        <div class="brand">
+          <img src="./icons/icon-48.png" alt="" width="36" height="36" />
+          <div>
+            <h1>SnipVane — Snippet Vault Options</h1>
+            <p>Manifest V3 least-privilege extension · Local-first + optional encrypted Drive sync</p>
+          </div>
+        </div>
+        <div class="pills">
+          <span id="opt-engine-badge" class="pill">Engine: Loading...</span>
+          <span id="opt-crypto-badge" class="pill">Crypto: Checking...</span>
+          <span id="opt-sync-badge" class="pill">Sync: Local Only</span>
+        </div>
+      </div>
+    </header>
+
+    <nav class="tab-nav" aria-label="Extension settings sections">
+      <div class="tab-nav-inner" role="tablist">
+        <button id="tab-vault" class="tab-btn" type="button" role="tab" aria-selected="true" data-tab="vault">
+          Snippet Vault
+        </button>
+        <button id="tab-sites" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="sites">
+          Approved Sites
+        </button>
+        <button id="tab-conflicts" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="conflicts">
+          Conflicts <span id="opt-conflict-count">(0)</span>
+        </button>
+        <button id="tab-sync" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="sync">
+          Sync &amp; Account
+        </button>
+      </div>
+    </nav>
+
+    <main class="main-wrap">
+      <div id="opt-banner" class="banner hidden" role="status"></div>
+
+      <section id="panel-vault">
+        <div class="grid-two">
+          <div class="card">
+            <div class="toolbar">
+              <input id="opt-search" type="search" placeholder="Filter snippets..." aria-label="Filter snippets" />
+              <button id="opt-new-btn" class="btn btn-primary" type="button">+ New</button>
+              <button id="opt-export-json-btn" class="btn" type="button">Export JSON</button>
+              <button id="opt-export-enc-btn" class="btn" type="button">Encrypted Backup</button>
+              <label class="btn" for="opt-import-input">Import JSON</label>
+              <input id="opt-import-input" class="hidden" type="file" accept=".json,application/json" />
+            </div>
+            <ul id="opt-snippet-list" class="item-list"></ul>
+          </div>
+
+          <div class="card">
+            <h2 id="opt-editor-title">Create Snippet</h2>
+            <form id="opt-snippet-form">
+              <input id="opt-id" type="hidden" />
+              <div class="field">
+                <label for="opt-trigger">Trigger keyword</label>
+                <input id="opt-trigger" type="text" class="mono" required placeholder=";sig" />
+              </div>
+              <div class="field">
+                <label for="opt-replacement">Replacement phrase</label>
+                <textarea id="opt-replacement" rows="5" required placeholder="Hello {{date}} $|"></textarea>
+                <div class="macro-bar">
+                  <button class="btn btn-sm macro-btn" type="button" data-macro="{{date}}">{{date}}</button>
+                  <button class="btn btn-sm macro-btn" type="button" data-macro="{{time}}">{{time}}</button>
+                  <button class="btn btn-sm macro-btn" type="button" data-macro="{{clipboard}}">{{clipboard}}</button>
+                  <button class="btn btn-sm macro-btn" type="button" data-macro="$|">$| Cursor</button>
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="opt-boundary">Boundary</label>
+                  <select id="opt-boundary">
+                    <option value="WordBoundary">WordBoundary</option>
+                    <option value="Immediate">Immediate</option>
+                    <option value="Delimiter">Delimiter</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="opt-case-mode">Case mode</label>
+                  <select id="opt-case-mode">
+                    <option value="Exact">Exact</option>
+                    <option value="CaseInsensitive">CaseInsensitive</option>
+                    <option value="PropagateCase">PropagateCase</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="opt-folder">Folder</label>
+                  <input id="opt-folder" type="text" placeholder="General" />
+                </div>
+                <div class="field">
+                  <label for="opt-tags">Tags (comma-separated)</label>
+                  <input id="opt-tags" type="text" placeholder="work, templates" />
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="opt-app-exclusions">Hostname exclusions</label>
+                  <input id="opt-app-exclusions" type="text" placeholder="bank.example" />
+                </div>
+                <div class="field">
+                  <label for="opt-platform-exclusions">Platform exclusions</label>
+                  <input id="opt-platform-exclusions" type="text" placeholder="WebPwa" />
+                </div>
+              </div>
+              <div class="checkbox-row">
+                <label><input id="opt-enabled" type="checkbox" checked /> Enabled</label>
+              </div>
+              <div class="toolbar">
+                <button class="btn btn-primary" type="submit">Save Snippet</button>
+                <button id="opt-clear-btn" class="btn" type="button">Clear</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-sites" class="hidden">
+        <div class="card">
+          <h2>Approved Auto-Expand Sites &amp; Hostname Blocklist</h2>
+          <p class="meta-note">
+            Only sites explicitly approved in the extension popup receive the background content
+            script. Password, PIN, OTP, and credit-card inputs remain strictly ignored everywhere.
+          </p>
+          <ul id="opt-sites-list" class="item-list"></ul>
+          <div class="field">
+            <label for="opt-global-exclusions">Global excluded hostnames (comma-separated)</label>
+            <div class="toolbar">
+              <input id="opt-global-exclusions" type="text" placeholder="accounts.example, auth.internal" />
+              <button id="opt-save-exclusions-btn" class="btn btn-primary" type="button">Save Exclusions</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-conflicts" class="hidden">
+        <div class="card">
+          <h2>HLC Last-Write-Wins Conflict History</h2>
+          <p class="meta-note">
+            Concurrent offline edits across devices never silently drop phrases. Restore any
+            superseded edit below.
+          </p>
+          <ul id="opt-conflict-list" class="item-list"></ul>
+        </div>
+      </section>
+
+      <section id="panel-sync" class="hidden">
+        <div class="grid-two">
+          <div class="card">
+            <h2>Google Drive appDataFolder Sync (PKCE)</h2>
+            <p class="meta-note">
+              Uses browser <code>identity.launchWebAuthFlow</code> with S256 PKCE requesting strictly
+              Non-Sensitive scopes: <code>openid</code> and <code>drive.appdata</code>.
+            </p>
+            <div class="field">
+              <label for="opt-client-id">Google OAuth Client ID</label>
+              <input id="opt-client-id" type="text" placeholder="your-client-id.apps.googleusercontent.com" />
+            </div>
+            <div class="field">
+              <label for="opt-redirect-uri">Extension Redirect URI (register in Cloud Console)</label>
+              <input id="opt-redirect-uri" type="text" class="mono" readonly />
+            </div>
+            <div class="field">
+              <label for="opt-passphrase">E2EE Passphrase (Argon2id + XChaCha20-Poly1305, memory only)</label>
+              <input id="opt-passphrase" type="password" autocomplete="off" placeholder="Enter sync passphrase" />
+            </div>
+            <div class="toolbar">
+              <button id="opt-signin-btn" class="btn btn-primary" type="button">Sign in with Google</button>
+              <button id="opt-signout-btn" class="btn" type="button" disabled>Disconnect &amp; Revoke</button>
+            </div>
+            <div class="toolbar">
+              <button id="opt-sync-btn" class="btn btn-primary" type="button" disabled>Sync Now</button>
+              <button id="opt-compact-btn" class="btn" type="button" disabled>Compact Cloud Deltas</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Sync Telemetry &amp; Erasure</h2>
+            <pre id="opt-sync-readout" class="code-box">Loading...</pre>
+
+            <div class="card danger-zone">
+              <h3>Delete Account &amp; Synced Data</h3>
+              <p class="meta-note">
+                Permanently deletes all files inside Google Drive <code>appDataFolder</code>, revokes
+                the active OAuth session, clears session storage, and wipes local extension storage.
+              </p>
+              <button id="opt-delete-btn" class="btn btn-danger" type="button">
+                Delete Account &amp; Synced Data
+              </button>
+              <div id="opt-delete-confirm" class="confirm-box hidden">
+                <p>Confirm permanent erasure of local snippets and Drive appDataFolder objects?</p>
+                <div class="toolbar">
+                  <button id="opt-confirm-delete-btn" class="btn btn-danger" type="button">Confirm Permanent Wipe</button>
+                  <button id="opt-cancel-delete-btn" class="btn" type="button">Cancel</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer id="publisher-footer" class="opt-footer">
+      Zero telemetry · Zero external CDNs · Release publisher details stamped cleanly on packaging
+    </footer>
+
+    <script type="module" src="./src/options.js"></script>
+  </body>
+</html>

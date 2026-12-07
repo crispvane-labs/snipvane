@@ -1,0 +1,63 @@
+{
+  "module": {
+    "name": "entry",
+    "type": "entry",
+    "description": "SnipVane Vault and InputMethodExtensionAbility for HarmonyOS NEXT",
+    "mainElement": "EntryAbility",
+    "deviceTypes": [
+      "phone",
+      "tablet",
+      "2in1"
+    ],
+    "deliveryWithInstall": true,
+    "installationFree": false,
+    "pages": "$profile:main_pages",
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.INTERNET"
+      }
+    ],
+    "abilities": [
+      {
+        "name": "EntryAbility",
+        "srcEntry": "./ets/entryability/EntryAbility.ets",
+        "description": "Main Snippet Vault Ability and OAuth PKCE callback receiver",
+        "exported": true,
+        "skills": [
+          {
+            "entities": [
+              "entity.system.home"
+            ],
+            "actions": [
+              "action.system.home"
+            ]
+          },
+          {
+            "entities": [
+              "entity.system.browsable"
+            ],
+            "actions": [
+              "ohos.want.action.viewData"
+            ],
+            "uris": [
+              {
+                "scheme": "com.crispvane.snipvane",
+                "host": "oauth2",
+                "path": "/callback"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "extensionAbilities": [
+      {
+        "name": "TextExpanderImeExtension",
+        "srcEntry": "../../../../drivers/harmonyos-ime/arkts/TextExpanderImeExtension.ets",
+        "description": "HarmonyOS NEXT @kit.IMEKit text replacement input method",
+        "type": "inputMethod",
+        "exported": true
+      }
+    ]
+  }
+}

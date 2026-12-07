@@ -1,0 +1,11 @@
+# Default Code Owners for Crispvane Labs Repositories
+# Requires the `@crispvane-labs/maintainers` team to exist with Write or Admin access on this repository.
+
+# Default owner for all files
+* @crispvane-labs/maintainers
+
+# Explicit review required for CI workflows, hooks, bootstrap scripts, and licence files
+/.github/ @crispvane-labs/maintainers
+/.githooks/ @crispvane-labs/maintainers
+/scripts/ @crispvane-labs/maintainers
+/LICENSE* @crispvane-labs/maintainers

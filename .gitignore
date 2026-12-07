@@ -1,0 +1,67 @@
+# Rust build outputs & bindings
+/target/
+**/*.rs.bk
+/bindings/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Secrets, environment configs, & signing materials
+.env
+.env.*
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+*.cer
+google-services.json
+GoogleService-Info.plist
+client_secret*.json
+
+# Local runtime databases & user data
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# Mobile, Desktop, HarmonyOS & JS/Wasm artifacts
+/node_modules/
+/build/
+/dist/
+/.gradle/
+/pkg/
+/core/wasm/pkg/
+/oh_modules/
+/.hvigor/
+/apps/**/build/
+/apps/**/node_modules/
+/apps/**/dist/
+/apps/**/oh_modules/
+/apps/**/.hvigor/
+/apps/**/.build/
+/apps/**/.gradle/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcarchive
+*.provisionprofile
+*.ipa
+*.apk
+*.aab
+*.hap
+*.app
+*.hsp
+*.dmg
+*.pkg
+*.msix
+*.AppImage
+*.flatpak

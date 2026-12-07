@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SnipVane for ChromeOS</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <header class="popup-header">
+      <div class="brand-row">
+        <img src="./icons/icon-48.png" alt="" width="28" height="28" />
+        <div>
+          <h1>ChromeOS IME</h1>
+          <span id="chromeos-engine-badge" class="pill">Engine: Loading...</span>
+        </div>
+      </div>
+      <label class="pause-toggle">
+        <input id="chromeos-pause-toggle" type="checkbox" />
+        <span>Pause</span>
+      </label>
+    </header>
+
+    <main class="popup-main">
+      <div id="chromeos-popup-status" class="status-msg hidden" role="status"></div>
+
+      <section class="ime-card">
+        <div class="meta-label">ChromeOS Input Method</div>
+        <div id="chromeos-ime-label" class="origin-value">Ready (US Keyboard IME)</div>
+        <p class="arcvm-note">
+          Android apps inside ARCVM use their own IME channel; enable the Android companion IME in
+          ChromeOS settings if needed.
+        </p>
+      </section>
+
+      <div class="search-row">
+        <input
+          id="chromeos-search"
+          type="search"
+          placeholder="Search triggers or phrases..."
+          aria-label="Search ChromeOS snippets"
+        />
+      </div>
+
+      <ul id="chromeos-snippet-list" class="snippet-list"></ul>
+    </main>
+
+    <footer class="popup-footer">
+      <button id="chromeos-open-options" class="btn btn-primary btn-full" type="button">
+        Open ChromeOS Vault &amp; Drive Sync
+      </button>
+      <p id="publisher-footer" class="footer-note">
+        Zero-PII ChromeOS IME · Local-First Vault
+      </p>
+    </footer>
+
+    <script type="module" src="./src/popup.js"></script>
+  </body>
+</html>

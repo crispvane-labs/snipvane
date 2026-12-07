@@ -1,0 +1,20 @@
+[package]
+name = "text-expander-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+rand = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+text-expander-engine = { path = "../../core/engine" }
+text-expander-ffi = { path = "../../core/ffi" }
+text-expander-storage = { path = "../../core/storage" }
+text-expander-sync = { path = "../../core/sync" }
+thiserror = { workspace = true }
+unicode-segmentation = { workspace = true }
+ureq = { workspace = true }
+uuid = { workspace = true }
+zeroize = { workspace = true }

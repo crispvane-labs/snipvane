@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SnipVane for ChromeOS — Options &amp; Sync</title>
+    <link rel="stylesheet" href="./options.css" />
+  </head>
+  <body>
+    <header class="opt-header">
+      <div class="header-inner">
+        <div class="brand">
+          <img src="./icons/icon-48.png" alt="" width="36" height="36" />
+          <div>
+            <h1>SnipVane for ChromeOS — IME &amp; Vault</h1>
+            <p>Manifest V3 chrome.input.ime · Zero remotely hosted code · Optional appDataFolder PKCE sync</p>
+          </div>
+        </div>
+        <div class="pills">
+          <span id="opt-engine-badge" class="pill">Engine: Loading...</span>
+          <span id="opt-sync-badge" class="pill">Sync: Local Only</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-wrap">
+      <div id="opt-banner" class="banner hidden" role="status"></div>
+
+      <section class="card setup-card">
+        <h2>ChromeOS &amp; ARCVM Setup</h2>
+        <p class="meta-note">
+          Enable <strong>SnipVane (US)</strong> under ChromeOS Settings → Device → Keyboard →
+          Inputs and keyboards. Password, number, and tel fields automatically suppress expansion.
+          Inside Android apps running in ChromeOS ARCVM, pair with the Android companion IME.
+        </p>
+      </section>
+
+      <div class="grid-two">
+        <section class="card">
+          <h2>ChromeOS Snippets</h2>
+          <div class="toolbar">
+            <input id="opt-search" type="search" placeholder="Filter snippets..." aria-label="Filter snippets" />
+            <button id="opt-export-btn" class="btn" type="button">Export JSON</button>
+          </div>
+          <ul id="opt-snippet-list" class="item-list"></ul>
+        </section>
+
+        <section class="card">
+          <h2 id="opt-editor-title">Create or Update Snippet</h2>
+          <form id="opt-snippet-form">
+            <input id="opt-id" type="hidden" />
+            <div class="field">
+              <label for="opt-trigger">Trigger keyword</label>
+              <input id="opt-trigger" type="text" class="mono" required placeholder=";btw" />
+            </div>
+            <div class="field">
+              <label for="opt-replacement">Replacement phrase</label>
+              <textarea id="opt-replacement" rows="4" required placeholder="by the way"></textarea>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="opt-boundary">Boundary</label>
+                <select id="opt-boundary">
+                  <option value="WordBoundary">WordBoundary</option>
+                  <option value="Immediate">Immediate</option>
+                  <option value="Delimiter">Delimiter</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="opt-case-mode">Case mode</label>
+                <select id="opt-case-mode">
+                  <option value="Exact">Exact</option>
+                  <option value="CaseInsensitive">CaseInsensitive</option>
+                  <option value="PropagateCase">PropagateCase</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="opt-platform-exclusions">Platform exclusions (comma-separated)</label>
+              <input id="opt-platform-exclusions" type="text" placeholder="WebPwa" />
+            </div>
+            <div class="toolbar">
+              <button class="btn btn-primary" type="submit">Save Snippet</button>
+              <button id="opt-clear-btn" class="btn" type="button">Clear</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <section class="card sync-card">
+        <h2>Google Drive appDataFolder PKCE &amp; Erasure</h2>
+        <p class="meta-note">
+          Uses <code>chrome.identity.launchWebAuthFlow</code> with S256 PKCE requesting strictly
+          Non-Sensitive <code>openid</code> and <code>drive.appdata</code> scopes.
+        </p>
+        <div class="field-row">
+          <div class="field">
+            <label for="opt-client-id">Google OAuth Client ID</label>
+            <input id="opt-client-id" type="text" placeholder="your-client-id.apps.googleusercontent.com" />
+          </div>
+          <div class="field">
+            <label for="opt-redirect-uri">Chromium Redirect URI</label>
+            <input id="opt-redirect-uri" type="text" class="mono" readonly />
+          </div>
+        </div>
+        <div class="toolbar">
+          <button id="opt-save-client-btn" class="btn" type="button">Save Client ID</button>
+          <button id="opt-signin-btn" class="btn btn-primary" type="button">Sign in with Google</button>
+          <button id="opt-signout-btn" class="btn" type="button">Disconnect</button>
+          <button id="opt-wipe-btn" class="btn btn-danger" type="button">Delete Account &amp; Synced Data</button>
+        </div>
+      </section>
+    </main>
+
+    <footer id="publisher-footer" class="opt-footer">
+      Zero-PII ChromeOS IME · Release publisher details stamped cleanly on packaging
+    </footer>
+
+    <script type="module" src="./src/options.js"></script>
+  </body>
+</html>

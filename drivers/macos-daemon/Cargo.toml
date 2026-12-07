@@ -1,0 +1,13 @@
+[package]
+name = "text-expander-macos-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+text-expander-desktop = { path = "../../apps/desktop" }
+
+[dev-dependencies]
+text-expander-engine = { path = "../../core/engine" }
+text-expander-ffi = { path = "../../core/ffi" }

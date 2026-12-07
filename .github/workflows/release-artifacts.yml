@@ -1,0 +1,199 @@
+name: Release Artifacts (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_store_attribution:
+        description: "Stamp release ZIPs using repository secrets CWS_PUBLISHER_NAME and CWS_PUBLISHER_EMAIL"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  compliance-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run zero-PII, OAuth scope, MV3, and file-size audit
+        run: python3 compliance/scripts/audit_pii_and_size.py
+
+  wasm-and-web-bundles:
+    needs: compliance-gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable with wasm32-unknown-unknown target
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-pack (locked)
+        run: cargo install wasm-pack --locked
+
+      - name: Build wasm-pack JS and Wasm bindings
+        run: |
+          wasm-pack build core/wasm --target web --release --out-dir "$PWD/apps/browser-extension/wasm"
+          rm -f "$PWD/apps/browser-extension/wasm/package.json" \
+                "$PWD/apps/browser-extension/wasm/.gitignore" \
+                "$PWD/apps/browser-extension/wasm/README.md"
+          mkdir -p "$PWD/apps/web-pwa/wasm"
+          cp -r "$PWD/apps/browser-extension/wasm/." "$PWD/apps/web-pwa/wasm/"
+
+      - name: Package and verify MV3 Extensions & Web Vault PWA
+        env:
+          INCLUDE_ATTR: ${{ inputs.include_store_attribution }}
+          PUB_NAME: ${{ secrets.CWS_PUBLISHER_NAME }}
+          PUB_EMAIL: ${{ secrets.CWS_PUBLISHER_EMAIL }}
+        run: |
+          ATTR_ARGS=()
+          if [[ "$INCLUDE_ATTR" == "true" && -n "$PUB_NAME" && -n "$PUB_EMAIL" ]]; then
+            ATTR_ARGS=(--publisher-name "$PUB_NAME" --publisher-email "$PUB_EMAIL")
+          fi
+
+          python3 apps/browser-extension/scripts/package_cws_zip.py \
+            "${ATTR_ARGS[@]}" \
+            --out apps/browser-extension/dist/text-expander-mv3.zip \
+            --unpacked-dir apps/browser-extension/dist/unpacked
+          ./compliance/scripts/verify_ohos_and_wasm.sh apps/browser-extension/dist/unpacked
+
+          python3 apps/chromeos/scripts/package_chromeos_zip.py \
+            "${ATTR_ARGS[@]}" \
+            --wasm-binary "$PWD/apps/browser-extension/wasm/text_expander_wasm_bg.wasm" \
+            --out apps/chromeos/dist/text-expander-chromeos-mv3.zip \
+            --unpacked-dir apps/chromeos/dist/unpacked
+          ./compliance/scripts/verify_ohos_and_wasm.sh apps/chromeos/dist/unpacked
+
+          mkdir -p "$PWD/apps/web-pwa/dist" "$PWD/release-out/web"
+          OUT_WEB_ZIP="$PWD/apps/web-pwa/dist/text-expander-web-pwa.zip"
+          (cd apps/web-pwa && zip -r "$OUT_WEB_ZIP" index.html manifest.webmanifest styles.css sw.js icons src wasm)
+
+          cp apps/browser-extension/dist/text-expander-mv3.zip release-out/web/
+          cp apps/chromeos/dist/text-expander-chromeos-mv3.zip release-out/web/
+          cp apps/web-pwa/dist/text-expander-web-pwa.zip release-out/web/
+          (cd release-out/web && sha256sum *.zip > SHA256SUMS.txt)
+
+      - name: Attest SLSA build provenance for Wasm and Web release bundles
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-out/web/*.zip
+
+      - name: Upload Wasm and Web release bundles
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-extension-and-pwa-bundles
+          path: release-out/web/
+          retention-days: 14
+
+  desktop-release-binaries:
+    needs: compliance-gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            driver_crate: text-expander-macos-daemon
+            artifact: text-expander-macos-arm64
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            driver_crate: text-expander-linux-daemon
+            artifact: text-expander-linux-x86_64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            driver_crate: text-expander-linux-daemon
+            artifact: text-expander-linux-arm64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            driver_crate: text-expander-windows-daemon
+            artifact: text-expander-windows-x86_64
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            driver_crate: text-expander-windows-daemon
+            artifact: text-expander-windows-arm64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      - name: Build release binaries for native host
+        run: cargo build --release -p text-expander-ffi -p text-expander-desktop -p ${{ matrix.driver_crate }}
+
+      - name: Package Unix release tarball & checksum
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p "release-stage/${{ matrix.artifact }}/include" release-out
+          cp target/release/text-expander-desktop "release-stage/${{ matrix.artifact }}/"
+          cp core/ffi/include/text_expander_c_abi.h "release-stage/${{ matrix.artifact }}/include/"
+          if [[ -f target/release/libtext_expander_ffi.dylib ]]; then
+            cp target/release/libtext_expander_ffi.dylib "release-stage/${{ matrix.artifact }}/"
+          fi
+          if [[ -f target/release/libtext_expander_ffi.so ]]; then
+            cp target/release/libtext_expander_ffi.so "release-stage/${{ matrix.artifact }}/"
+          fi
+          if [[ "${{ matrix.driver_crate }}" == "text-expander-linux-daemon" ]]; then
+            mkdir -p "release-stage/${{ matrix.artifact }}/packaging"
+            cp drivers/linux-daemon/packaging/* "release-stage/${{ matrix.artifact }}/packaging/"
+          fi
+          tar -czf "release-out/${{ matrix.artifact }}.tar.gz" -C release-stage "${{ matrix.artifact }}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd release-out && sha256sum "${{ matrix.artifact }}.tar.gz" > "${{ matrix.artifact }}.tar.gz.sha256")
+          else
+            (cd release-out && shasum -a 256 "${{ matrix.artifact }}.tar.gz" > "${{ matrix.artifact }}.tar.gz.sha256")
+          fi
+
+      - name: Package Windows release zip & checksum
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = "release-stage\${{ matrix.artifact }}"
+          New-Item -ItemType Directory -Force -Path "$stage\include", "release-out" | Out-Null
+          Copy-Item "target\release\text-expander-desktop.exe" "$stage\"
+          Copy-Item "target\release\text_expander_ffi.dll" "$stage\"
+          Copy-Item "core\ffi\include\text_expander_c_abi.h" "$stage\include\"
+          $zipPath = "release-out\${{ matrix.artifact }}.zip"
+          Compress-Archive -Path $stage -DestinationPath $zipPath -Force
+          $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
+          "$hash  ${{ matrix.artifact }}.zip" | Out-File -Encoding ascii "$zipPath.sha256"
+
+      - name: Attest SLSA build provenance for Unix release tarball
+        if: runner.os != 'Windows'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-out/*.tar.gz
+
+      - name: Attest SLSA build provenance for Windows release zip
+        if: runner.os == 'Windows'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-out/*.zip
+
+      - name: Upload desktop release artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: release-out/
+          retention-days: 14

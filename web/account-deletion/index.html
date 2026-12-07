@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>[APP_NAME] — Account &amp; Cloud Data Deletion</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --accent: #0f766e;
+      --link: #0f766e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --text: #f8fafc;
+        --muted: #cbd5e1;
+        --border: #334155;
+        --accent: #2dd4bf;
+        --link: #5eead4;
+      }
+    }
+    html {
+      scroll-padding-top: 24px;
+    }
+    :focus-visible {
+      outline: 3px solid var(--link);
+      outline-offset: 2px;
+    }
+    body {
+      margin: 0;
+      padding: 24px 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 28px 24px;
+    }
+    h1 {
+      margin-top: 0;
+      font-size: 1.65rem;
+      line-height: 1.3;
+    }
+    h2 {
+      margin-top: 24px;
+      font-size: 1.15rem;
+    }
+    p, li {
+      color: var(--muted);
+    }
+    strong {
+      color: var(--text);
+    }
+    a {
+      color: var(--link);
+      text-underline-offset: 3px;
+      display: inline-block;
+      min-height: 24px;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.92em;
+    }
+    .box {
+      border-left: 4px solid var(--accent);
+      padding: 12px 16px;
+      margin: 18px 0;
+      background: rgba(15, 118, 110, 0.08);
+      border-radius: 0 8px 8px 0;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>[APP_NAME] — Account &amp; Data Deletion</h1>
+    <p>
+      <strong>[APP_NAME]</strong> stores your text replacement triggers, replacement phrases,
+      account link metadata, and preferences locally on your device or browser and—only if you
+      connect Google Drive Sync—encrypted inside your own private Google Drive Application Data
+      folder (<code>appDataFolder</code>). The developer operates no backend server holding your
+      synced data and cannot read or access your Google Drive files.
+    </p>
+
+    <div class="box">
+      <strong>No keystroke logging:</strong> Live typing stays strictly in volatile memory on your
+      device and is never saved to disk, synced to Google Drive, or transmitted to any third party.
+    </div>
+
+    <h2>Option 1: Delete Account &amp; All Synced Data Inside Any Client (Immediate)</h2>
+    <ol>
+      <li>
+        Open <strong>[APP_NAME]</strong> on Android (mobile, Foldables, DeX, E-Ink, Fire OS,
+        GrapheneOS/LineageOS, Android XR), Googlebook, ChromeOS, HarmonyOS, iOS, iPadOS, macOS,
+        visionOS, Windows, Linux (including SteamOS Desktop), FreeBSD/OpenBSD, our Cross-Browser
+        WebExtensions (Chrome, Edge, Brave, Arc, Firefox, Safari), or the Universal Snippet Vault
+        Web PWA.
+      </li>
+      <li>Go to <strong>Settings &rarr; Account &amp; Google Drive Sync</strong>.</li>
+      <li>Select <strong>Delete Account &amp; Synced Data</strong> and confirm.</li>
+    </ol>
+    <p>
+      This permanently deletes every sync file in your Google Drive <code>appDataFolder</code>,
+      revokes the app's Google OAuth token, and wipes all local triggers, preferences, sync tokens,
+      and conflict history from the device (including browser extension storage, IndexedDB/PWA caches,
+      OS Keychain/Credential Manager entries, and HarmonyOS AssetStore/HUKS keys).
+    </p>
+
+    <h2>Option 2: Delete Cloud Data &amp; Revoke Access Without an Installed Client</h2>
+    <ol>
+      <li>Open <strong>Google Drive</strong> in a web browser and go to <strong>Settings &rarr; Manage Apps</strong>.</li>
+      <li>Locate <strong>[APP_NAME]</strong>, open <strong>Options</strong>, and select <strong>Delete hidden app data</strong>.</li>
+      <li>Open your Google Account <strong>Security &rarr; Third-party apps &amp; services</strong> page and remove <strong>[APP_NAME]</strong> access.</li>
+      <li>Uninstall <strong>[APP_NAME]</strong> (or clear app, browser extension, or PWA site storage) on any remaining devices to remove local copies.</li>
+    </ol>
+
+    <h2>Need Assistance?</h2>
+    <p>
+      For deletion assistance or privacy inquiries, contact <code>[SUPPORT_EMAIL]</code> or review
+      the <a href="../privacy/index.html">Privacy Policy</a> (deployed URL: <code>[PRIVACY_POLICY_URL]</code>).
+    </p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SnipVane</string>
+    <string name="ime_service_name">SnipVane Keyboard</string>
+    <string name="ime_subtype_en">English (Snippet Trigger)</string>
+</resources>
