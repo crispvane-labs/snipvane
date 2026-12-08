@@ -302,6 +302,7 @@ final class TextExpanderAppleTests: XCTestCase {
         XCTAssertEqual(vm.markdownFileURL(for: existing.id)?.lastPathComponent, ";renamed.md")
     }
 
+    @MainActor
     func testPreInsertionEventTapAndTestPadAllBoundariesUndoAndTrailingNewlineRoundTrip() throws {
         let ctx = AppleMacroContext(dateString: "2026-12-09", timeString: "10:15", clipboardText: nil)
 
@@ -349,7 +350,9 @@ final class TextExpanderAppleTests: XCTestCase {
         immEngine.resetContext()
         XCTAssertEqual(try simulateTyping("jj\u{0008}", into: immEngine), "jj")
 
-        // 3. Delimiter: "jj" expands at start/after space with zero trailing 'j', suppressed mid-word
+        // 3. Delimiter: "jj" expands ONLY at start of text or after space/newline (never mid-word,
+        // never back-to-back after an expansion without space, never after non-whitespace punctuation,
+        // and never after clicking/moving caret mid-word).
         let delimEngine = CompactKeyboardEngine(entries: [
             CompactIndexEntry(trigger: "jj", replacement: "Alex Citizen", boundary: .delimiter)
         ])
@@ -357,7 +360,28 @@ final class TextExpanderAppleTests: XCTestCase {
         delimEngine.resetContext()
         XCTAssertEqual(try simulateTyping("Hi jj", into: delimEngine), "Hi Alex Citizen")
         delimEngine.resetContext()
+        XCTAssertEqual(try simulateTyping("Line1\njj", into: delimEngine), "Line1\nAlex Citizen")
+        delimEngine.resetContext()
         XCTAssertEqual(try simulateTyping("ajj", into: delimEngine), "ajj")
+        // Back-to-back typing without space after expansion must NOT re-trigger mid-word
+        delimEngine.resetContext()
+        XCTAssertEqual(try simulateTyping("jjjj", into: delimEngine), "Alex Citizenjj")
+        // Followed by space + jj DOES trigger cleanly
+        delimEngine.resetContext()
+        XCTAssertEqual(try simulateTyping("jj jj", into: delimEngine), "Alex Citizen Alex Citizen")
+        // Non-whitespace punctuation (e.g. '.' or '/') is NOT a space or newline, so must NOT trigger Delimiter
+        delimEngine.resetContext()
+        XCTAssertEqual(try simulateTyping("hello.jj", into: delimEngine), "hello.jj")
+        delimEngine.resetContext()
+        XCTAssertEqual(try simulateTyping("https://jj", into: delimEngine), "https://jj")
+        // Syncing caret context mid-word (e.g. clicking after "hello") blocks Delimiter; after "hello " allows it
+        delimEngine.syncContextBeforeCursor("hello")
+        XCTAssertNil(try delimEngine.processCharacter("j", context: ctx))
+        XCTAssertNil(try delimEngine.processCharacter("j", context: ctx))
+        delimEngine.syncContextBeforeCursor("hello ")
+        XCTAssertNil(try delimEngine.processCharacter("j", context: ctx))
+        XCTAssertEqual(try delimEngine.processCharacter("j", context: ctx)?.insertText, "Alex Citizen")
+        // Backspace undo restores "jj"
         delimEngine.resetContext()
         XCTAssertEqual(try simulateTyping("jj\u{0008}", into: delimEngine), "jj")
 
@@ -381,5 +405,31 @@ final class TextExpanderAppleTests: XCTestCase {
         )
         XCTAssertEqual(parsed.replacement, "Best regards,\n")
         XCTAssertEqual(parsed.boundary, .delimiter)
+
+        // 6. Duplicate trigger protection: saving a new snippet with an existing trigger updates boundary
+        // in-place (preventing an old Immediate .md file from shadowing an updated Delimiter .md file).
+        let dupDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("txp-dup-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dupDir) }
+        let dupStore = MarkdownSnippetStore(folderURL: dupDir)
+        let dupVM = AppleVaultViewModel(
+            keychain: InMemoryKeychainBacking(),
+            appGroupStore: AppGroupIndexStore(containerURL: dupDir.appendingPathComponent("grp")),
+            markdownStore: dupStore
+        )
+        dupVM.triggerDraft = "jj"
+        dupVM.replacementDraft = "Alex Citizen"
+        dupVM.boundaryDraft = .immediate
+        dupVM.saveDraftSnippet()
+
+        // Re-saving "jj" via New Snippet form (without clicking Edit) switches boundary to .delimiter cleanly
+        dupVM.triggerDraft = "jj"
+        dupVM.replacementDraft = "Alex Citizen"
+        dupVM.boundaryDraft = .delimiter
+        dupVM.saveDraftSnippet()
+
+        let jjEntries = dupVM.entries.filter { $0.trigger == "jj" }
+        XCTAssertEqual(jjEntries.count, 1)
+        XCTAssertEqual(jjEntries.first?.boundary, .delimiter)
     }
 }

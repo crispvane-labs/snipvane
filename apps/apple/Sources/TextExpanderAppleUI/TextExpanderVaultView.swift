@@ -95,8 +95,9 @@ public final class AppleVaultViewModel: ObservableObject {
             statusMessage = "Enter both a trigger keyword and replacement phrase."
             return
         }
-        let targetID = editingEntryID ?? UUID()
-        let wasEditing = (editingEntryID != nil)
+        let existingSameTrigger = entries.first { $0.trigger == cleanTrigger }
+        let targetID = editingEntryID ?? existingSameTrigger?.id ?? UUID()
+        let wasEditing = (editingEntryID != nil || existingSameTrigger != nil)
         let newEntry = CompactIndexEntry(
             id: targetID,
             trigger: cleanTrigger,

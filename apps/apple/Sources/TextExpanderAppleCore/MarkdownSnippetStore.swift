@@ -129,14 +129,24 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
         let dir = folderURL
         let urls = try FileManager.default.contentsOfDirectory(
             at: dir,
-            includingPropertiesForKeys: [.isRegularFileKey],
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles]
         )
         let mdFiles = urls
             .filter { $0.pathExtension.lowercased() == "md" }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .sorted { lhs, rhs in
+                // Sort newest-modified first so if duplicate .md files exist for the same trigger,
+                // the most recently updated snippet settings (e.g. updated boundary mode) win cleanly.
+                let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                if lDate != rDate {
+                    return lDate > rDate
+                }
+                return lhs.lastPathComponent.localizedStandardCompare(rhs.lastPathComponent) == .orderedAscending
+            }
 
         var loaded: [CompactIndexEntry] = []
+        var seenTriggers = Set<String>()
         var mapping: [UUID: URL] = [:]
 
         for url in mdFiles {
@@ -144,6 +154,10 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
                 continue
             }
             if let entry = Self.parseMarkdown(content, fileURL: url) {
+                if seenTriggers.contains(entry.trigger) {
+                    continue
+                }
+                seenTriggers.insert(entry.trigger)
                 loaded.append(entry)
                 mapping[entry.id] = url
             }

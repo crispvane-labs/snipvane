@@ -615,10 +615,11 @@ private final class TestPadNSTextView: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)
-        engine?.resetContext()
+        syncEngineWithTextBeforeCaret()
     }
 
     override func doCommand(by selector: Selector) {
+        super.doCommand(by: selector)
         if selector == #selector(moveLeft(_:))
             || selector == #selector(moveRight(_:))
             || selector == #selector(moveUp(_:))
@@ -627,9 +628,8 @@ private final class TestPadNSTextView: NSTextView {
             || selector == #selector(moveToEndOfLine(_:))
             || selector == #selector(cancelOperation(_:))
         {
-            engine?.resetContext()
+            syncEngineWithTextBeforeCaret()
         }
-        super.doCommand(by: selector)
     }
 
     override func insertNewline(_ sender: Any?) {
@@ -677,13 +677,27 @@ private final class TestPadNSTextView: NSTextView {
         }
 
         if let str, str.count > 1 {
-            engine?.resetContext()
+            super.insertText(string, replacementRange: replacementRange)
+            syncEngineWithTextBeforeCaret()
+            return
         }
         super.insertText(string, replacementRange: replacementRange)
     }
 
+    private func syncEngineWithTextBeforeCaret() {
+        guard let engine else { return }
+        let current = self.string
+        let sel = selectedRange()
+        guard let caretRange = Range(NSRange(location: sel.location, length: 0), in: current) else {
+            return
+        }
+        let prefix = String(current[..<caretRange.lowerBound].suffix(CompactKeyboardEngine.maxBufferCharacters))
+        engine.syncContextBeforeCursor(prefix)
+    }
+
     private func handleSingleCharacter(_ ch: Character) -> Bool {
         guard let engine else { return false }
+        syncEngineWithTextBeforeCaret()
         let clipboard = NSPasteboard.general.string(forType: .string)
         let context = AppleMacroContext.current(clipboardText: clipboard)
         guard let action = try? engine.processCharacter(ch, context: context) else {

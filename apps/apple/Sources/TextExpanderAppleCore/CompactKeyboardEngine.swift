@@ -137,6 +137,19 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
         lock.withLock { clearVolatileStateLocked() }
     }
 
+    /// Synchronizes the volatile rolling buffer with the actual text immediately preceding the caret
+    /// (used by `NSTextView` and macOS Accessibility `AXUIElement` inspection so clicking, arrow-keying,
+    /// or editing mid-word never falsely tricks `.delimiter` or `.wordBoundary` into thinking the caret
+    /// is at the start of a line).
+    public func syncContextBeforeCursor(_ precedingText: String) {
+        lock.withLock {
+            let normalized = precedingText.replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            let suffix = normalized.suffix(Self.maxBufferCharacters)
+            buffer = Array(suffix)
+        }
+    }
+
     /// Flushes transient buffers and lookup caches under iOS `didReceiveMemoryWarning()`.
     public func handleMemoryWarning() {
         lock.withLock {
@@ -177,7 +190,7 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
                     }
                 case .delimiter:
                     if let (prefix, raw) = matchSuffix(hay, trigger: entry.trigger, mode: entry.caseMode),
-                       isPrecededByBoundary(prefix, delimiters: delimiterChars) {
+                       isPrecededByWhitespaceOrStart(prefix) {
                         matched = (entry, raw, nil)
                     }
                     case .wordBoundary:
@@ -209,7 +222,13 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
                 originalTyped.append(delim)
             }
 
-            buffer.removeAll(keepingCapacity: true)
+            // Seed buffer with the characters now immediately preceding the cursor (rather than leaving
+            // buffer empty), so typing another trigger right after an expansion without a space/newline
+            // knows it is mid-word instead of falsely matching `.delimiter` as start-of-line.
+            let prefixBeforeMatch = String(hay.dropLast(match.trailingDelim == nil ? match.matchedRaw.count : (match.matchedRaw.count + 1)))
+            let insertedBeforeCursor = String(insertText.dropLast(min(evaluated.cursorBackCharacters, insertText.count)))
+            let combinedContext = (prefixBeforeMatch + insertedBeforeCursor).suffix(Self.maxBufferCharacters)
+            buffer = Array(combinedContext)
             if undoOnBackspace && evaluated.cursorBackCharacters == 0 {
                 lastUndo = (insertText.count, originalTyped)
             }
@@ -232,7 +251,7 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
             }
             if let undo = lastUndo {
                 lastUndo = nil
-                buffer.removeAll(keepingCapacity: true)
+                buffer = Array(undo.originalTyped.suffix(Self.maxBufferCharacters))
                 return AppleUndoAction(
                     deleteCharacters: max(0, undo.insertedCount - 1),
                     fullInsertedCount: undo.insertedCount,
@@ -282,6 +301,11 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
     private func isAppExcludedLocked(_ entry: CompactIndexEntry) -> Bool {
         guard let active = activeAppID else { return false }
         return entry.appExclusions.contains { $0.caseInsensitiveCompare(active) == .orderedSame }
+    }
+
+    private func isPrecededByWhitespaceOrStart(_ prefix: String) -> Bool {
+        guard let prev = prefix.last else { return true }
+        return prev.isWhitespace
     }
 
     private func isPrecededByBoundary(_ prefix: String, delimiters: String) -> Bool {

@@ -264,6 +264,7 @@ public final class GlobalMacExpander: ObservableObject {
             ch = first
         }
 
+        syncContextFromFocusedElementIfAvailable()
         let clipboard = NSPasteboard.general.string(forType: .string)
         let context = AppleMacroContext.current(clipboardText: clipboard)
         if let action = try? engine.processCharacter(ch, context: context) {
@@ -349,6 +350,75 @@ public final class GlobalMacExpander: ObservableObject {
         up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
         down.post(tap: .cgAnnotatedSessionEventTap)
         up.post(tap: .cgAnnotatedSessionEventTap)
+    }
+
+    /// Reads up to 64 characters immediately preceding the live caret from the focused macOS
+    /// Accessibility text element (when exposed by the target app), so `.delimiter` and `.wordBoundary`
+    /// always know whether the caret is genuinely preceded by a space/newline or is mid-word—even
+    /// after mouse clicks, arrow keys, pastes, or edits.
+    private func syncContextFromFocusedElementIfAvailable() {
+        let systemWide = AXUIElementCreateSystemWide()
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            systemWide,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedRef
+        ) == .success,
+        let focusedRef,
+        CFGetTypeID(focusedRef) == AXUIElementGetTypeID()
+        else {
+            return
+        }
+        let element = unsafeDowncast(focusedRef, to: AXUIElement.self)
+
+        var rangeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            element,
+            kAXSelectedTextRangeAttribute as CFString,
+            &rangeRef
+        ) == .success,
+        let rangeRef,
+        CFGetTypeID(rangeRef) == AXValueGetTypeID()
+        else {
+            return
+        }
+        let rangeVal = unsafeDowncast(rangeRef, to: AXValue.self)
+        var cfRange = CFRange(location: 0, length: 0)
+        guard AXValueGetValue(rangeVal, .cfRange, &cfRange), cfRange.location >= 0 else {
+            return
+        }
+
+        if cfRange.location == 0 {
+            engine.syncContextBeforeCursor("")
+            return
+        }
+
+        let startLoc = max(0, cfRange.location - CompactKeyboardEngine.maxBufferCharacters)
+        var sliceRange = CFRange(location: startLoc, length: cfRange.location - startLoc)
+        if let paramVal = AXValueCreate(.cfRange, &sliceRange) {
+            var sliceRef: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(
+                element,
+                kAXStringForRangeParameterizedAttribute as CFString,
+                paramVal,
+                &sliceRef
+            ) == .success,
+            let sliceStr = sliceRef as? String {
+                engine.syncContextBeforeCursor(sliceStr)
+                return
+            }
+        }
+
+        var valRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valRef) == .success,
+           let fullStr = valRef as? String
+        {
+            let ns = fullStr as NSString
+            if cfRange.location <= ns.length {
+                let sub = ns.substring(with: NSRange(location: startLoc, length: cfRange.location - startLoc))
+                engine.syncContextBeforeCursor(sub)
+            }
+        }
     }
 #endif
 }
