@@ -242,7 +242,7 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
         caseMode: \(caseModeName)
         ---
         \(entry.replacement)
-        """
+        """ + "\n"
     }
 
     public static func parseMarkdown(_ raw: String, fileURL: URL) -> CompactIndexEntry? {

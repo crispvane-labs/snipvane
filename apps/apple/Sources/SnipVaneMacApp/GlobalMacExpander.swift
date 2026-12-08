@@ -197,6 +197,14 @@ public final class GlobalMacExpander: ObservableObject {
             return Unmanaged.passUnretained(event)
         }
 
+        // Never intercept or double-expand keystrokes inside SnipVane's own windows
+        // (Trigger field, Replacement editor, Search box, or Live Test Pad).
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        if NSApplication.shared.isActive || NSWorkspace.shared.frontmostApplication?.processIdentifier == selfPID {
+            engine.resetContext()
+            return Unmanaged.passUnretained(event)
+        }
+
         let flags = event.flags
         if flags.contains(.maskCommand) || flags.contains(.maskControl) || flags.contains(.maskAlternate) {
             engine.resetContext()
@@ -204,17 +212,20 @@ public final class GlobalMacExpander: ObservableObject {
         }
 
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        // Backspace (Delete = 51)
+        // Backspace (Delete = 51): consume keydown when undoing so there is zero race with target app
         if keyCode == Int64(kVK_Delete) {
             if let undo = engine.processBackspace() {
+                let deleteCount = undo.fullInsertedCount
+                let restoreText = undo.restoreText
                 DispatchQueue.main.async { [weak self] in
                     self?.injectReplacement(
-                        deleteCount: undo.deleteCharacters,
-                        insertText: undo.restoreText,
+                        deleteCount: deleteCount,
+                        insertText: restoreText,
                         cursorBack: 0
                     )
                     self?.lastExpansionNotice = "Undid last expansion."
                 }
+                return nil
             }
             return Unmanaged.passUnretained(event)
         }
@@ -234,29 +245,45 @@ public final class GlobalMacExpander: ObservableObject {
             return Unmanaged.passUnretained(event)
         }
 
-        var length = 0
-        var utf16Chars = [UniChar](repeating: 0, count: 8)
-        event.keyboardGetUnicodeString(maxStringLength: utf16Chars.count, actualStringLength: &length, unicodeString: &utf16Chars)
-        guard length > 0 else {
-            return Unmanaged.passUnretained(event)
-        }
-
-        let typed = String(utf16CodeUnits: utf16Chars, count: length)
-        guard let ch = typed.first else {
-            return Unmanaged.passUnretained(event)
+        let ch: Character
+        if keyCode == Int64(kVK_Return) || keyCode == Int64(kVK_ANSI_KeypadEnter) {
+            ch = "\n"
+        } else if keyCode == Int64(kVK_Tab) {
+            ch = "\t"
+        } else {
+            var length = 0
+            var utf16Chars = [UniChar](repeating: 0, count: 8)
+            event.keyboardGetUnicodeString(maxStringLength: utf16Chars.count, actualStringLength: &length, unicodeString: &utf16Chars)
+            guard length > 0 else {
+                return Unmanaged.passUnretained(event)
+            }
+            let typed = String(utf16CodeUnits: utf16Chars, count: length)
+            guard let first = typed.first else {
+                return Unmanaged.passUnretained(event)
+            }
+            ch = first
         }
 
         let clipboard = NSPasteboard.general.string(forType: .string)
         let context = AppleMacroContext.current(clipboardText: clipboard)
         if let action = try? engine.processCharacter(ch, context: context) {
+            // Swallow (return nil) the triggering keydown so it never leaks after the injected
+            // replacement (fixing trailing trigger chars in Immediate/Delimiter and double spaces
+            // in Word Boundary). Since the triggering key was consumed before reaching the app,
+            // delete only the characters already typed prior to this event (`deleteCharacters - 1`).
+            let priorDeleteCount = max(0, action.deleteCharacters - 1)
+            let insertText = action.insertText
+            let cursorBack = action.cursorBackCharacters
+            let triggerName = action.trigger
             DispatchQueue.main.async { [weak self] in
                 self?.injectReplacement(
-                    deleteCount: action.deleteCharacters,
-                    insertText: action.insertText,
-                    cursorBack: action.cursorBackCharacters
+                    deleteCount: priorDeleteCount,
+                    insertText: insertText,
+                    cursorBack: cursorBack
                 )
-                self?.lastExpansionNotice = "Expanded \(action.trigger)"
+                self?.lastExpansionNotice = "Expanded \(triggerName)"
             }
+            return nil
         }
 
         return Unmanaged.passUnretained(event)
@@ -265,29 +292,48 @@ public final class GlobalMacExpander: ObservableObject {
     private func injectReplacement(deleteCount: Int, insertText: String, cursorBack: Int) {
         guard let source = CGEventSource(stateID: .hidSystemState) else { return }
 
-        // 1. Delete trigger (+ delimiter if wordBoundary)
+        // 1. Delete characters already committed in the target app prior to the consumed trigger key
         for _ in 0..<deleteCount {
             postKey(source: source, keyCode: CGKeyCode(kVK_Delete))
         }
 
-        // 2. Insert replacement text in <= 20 UTF-16 unit chunks
-        let units = Array(insertText.utf16)
-        var offset = 0
-        while offset < units.count {
-            let end = min(offset + Self.utf16ChunkLimit, units.count)
-            let chunk = Array(units[offset..<end])
-            if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
-               let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
-            {
-                down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
-                up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
-                down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
-                up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
-                down.post(tap: .cgAnnotatedSessionEventTap)
-                up.post(tap: .cgAnnotatedSessionEventTap)
+        // 2. Insert replacement text: post real Return/Tab virtual keys for '\n' and '\t' so native
+        // macOS apps handle multi-line snippets and delimiter newlines reliably, and chunk plain runs
+        // in <= 20 UTF-16 code units.
+        var segmentBuffer: [UniChar] = []
+        func flushSegment() {
+            guard !segmentBuffer.isEmpty else { return }
+            var offset = 0
+            while offset < segmentBuffer.count {
+                let end = min(offset + Self.utf16ChunkLimit, segmentBuffer.count)
+                let chunk = Array(segmentBuffer[offset..<end])
+                if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+                   let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+                {
+                    down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
+                    up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
+                    down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+                    up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+                    down.post(tap: .cgAnnotatedSessionEventTap)
+                    up.post(tap: .cgAnnotatedSessionEventTap)
+                }
+                offset = end
             }
-            offset = end
+            segmentBuffer.removeAll(keepingCapacity: true)
         }
+
+        for scalarChar in insertText {
+            if scalarChar == "\n" || scalarChar == "\r\n" || scalarChar == "\r" {
+                flushSegment()
+                postKey(source: source, keyCode: CGKeyCode(kVK_Return))
+            } else if scalarChar == "\t" {
+                flushSegment()
+                postKey(source: source, keyCode: CGKeyCode(kVK_Tab))
+            } else {
+                segmentBuffer.append(contentsOf: String(scalarChar).utf16)
+            }
+        }
+        flushSegment()
 
         // 3. Reposition cursor if `$|` token was used
         for _ in 0..<cursorBack {

@@ -127,7 +127,6 @@ private struct SnipVaneMainView: View {
     @FocusState private var focusedField: MainFocusField?
     @State private var searchQuery: String = ""
     @State private var testPadText: String = ""
-    @State private var previousTestPad: String = ""
     @State private var testEngine = CompactKeyboardEngine()
     @State private var isSecondDeleteConfirmPresented: Bool = false
     @State private var deleteConfirmationInput: String = ""
@@ -316,14 +315,14 @@ private struct SnipVaneMainView: View {
 
                 // Right Pane: Interactive Test Pad + System Export + Privacy
                 VStack(alignment: .leading, spacing: 14) {
-                    GroupBox("Live Test Pad (Type a trigger + space, e.g. ;date )") {
+                    GroupBox("Live Test Pad (Supports Word Boundary, Immediate, Delimiter & Backspace Undo)") {
                         VStack(alignment: .leading, spacing: 8) {
-                            TextEditor(text: $testPadText)
-                                .font(.system(.body, design: .monospaced))
+                            LiveTestPadTextView(text: $testPadText, engine: testEngine)
                                 .frame(minHeight: 140)
-                                .onChange(of: testPadText) { _, newValue in
-                                    handleTestPadChange(newValue)
-                                }
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(.separator, lineWidth: 1)
+                                )
                             HStack {
 #if MAC_APP_STORE
                                 Text("Works completely offline inside App Sandbox with live macro expansion.")
@@ -337,7 +336,6 @@ private struct SnipVaneMainView: View {
                                 Spacer()
                                 Button("Clear") {
                                     testPadText = ""
-                                    previousTestPad = ""
                                     testEngine.resetContext()
                                 }
                                 .buttonStyle(.bordered)
@@ -510,27 +508,6 @@ private struct SnipVaneMainView: View {
 #endif
     }
 
-    private func handleTestPadChange(_ newValue: String) {
-        guard newValue.count == previousTestPad.count + 1,
-              newValue.hasPrefix(previousTestPad),
-              let added = newValue.last
-        else {
-            previousTestPad = newValue
-            testEngine.resetContext()
-            return
-        }
-
-        let context = AppleMacroContext.current(clipboardText: NSPasteboard.general.string(forType: .string))
-        if let action = try? testEngine.processCharacter(added, context: context) {
-            let dropCount = min(action.deleteCharacters, newValue.count)
-            let updated = String(newValue.dropLast(dropCount)) + action.insertText
-            previousTestPad = updated
-            testPadText = updated
-            return
-        }
-        previousTestPad = newValue
-    }
-
     private func chooseSnippetsFolder() {
         let panel = NSOpenPanel()
         panel.title = "Choose SnipVane Snippets Folder"
@@ -561,6 +538,194 @@ private struct SnipVaneMainView: View {
             launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
             model.statusMessage = "Launch at Login requires running SnipVane from Applications: \(error.localizedDescription)"
         }
+    }
+}
+
+/// Native AppKit `NSTextView` wrapper for the Live Test Pad that intercepts `insertText`,
+/// `insertNewline`, `insertTab`, and `deleteBackward` BEFORE `NSTextStorage` mutates, eliminating
+/// SwiftUI `TextEditor.onChange` re-entrancy bugs (such as trailing trigger characters in
+/// `Immediate`/`Delimiter` modes and double spaces in `Word Boundary` mode), while supporting
+/// mid-document expansion, `$|` cursor placement, and single-Backspace undo.
+private struct LiveTestPadTextView: NSViewRepresentable {
+    @Binding var text: String
+    let engine: CompactKeyboardEngine
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = .textBackgroundColor
+
+        let textView = TestPadNSTextView()
+        textView.engine = engine
+        textView.delegate = context.coordinator
+        textView.isRichText = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.allowsUndo = true
+        textView.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        textView.textColor = .labelColor
+        textView.backgroundColor = .textBackgroundColor
+        textView.textContainerInset = NSSize(width: 6, height: 6)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.containerSize = NSSize(width: scrollView.contentSize.width, height: .greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+        textView.string = text
+
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        guard let textView = scrollView.documentView as? TestPadNSTextView else { return }
+        textView.engine = engine
+        if textView.string != text {
+            textView.string = text
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var text: Binding<String>
+
+        init(text: Binding<String>) {
+            self.text = text
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? NSTextView else { return }
+            if text.wrappedValue != tv.string {
+                text.wrappedValue = tv.string
+            }
+        }
+    }
+}
+
+private final class TestPadNSTextView: NSTextView {
+    var engine: CompactKeyboardEngine?
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        engine?.resetContext()
+    }
+
+    override func doCommand(by selector: Selector) {
+        if selector == #selector(moveLeft(_:))
+            || selector == #selector(moveRight(_:))
+            || selector == #selector(moveUp(_:))
+            || selector == #selector(moveDown(_:))
+            || selector == #selector(moveToBeginningOfLine(_:))
+            || selector == #selector(moveToEndOfLine(_:))
+            || selector == #selector(cancelOperation(_:))
+        {
+            engine?.resetContext()
+        }
+        super.doCommand(by: selector)
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        if handleSingleCharacter("\n") {
+            return
+        }
+        super.insertNewline(sender)
+    }
+
+    override func insertTab(_ sender: Any?) {
+        if handleSingleCharacter("\t") {
+            return
+        }
+        super.insertTab(sender)
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        let sel = selectedRange()
+        if !hasMarkedText(), sel.length == 0, let engine, let undo = engine.processBackspace() {
+            applyReplacement(
+                priorCharacterDeleteCount: undo.fullInsertedCount,
+                insertText: undo.restoreText,
+                cursorBackCharacters: 0
+            )
+            return
+        }
+        super.deleteBackward(sender)
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let str: String? = switch string {
+        case let s as String: s
+        case let attr as NSAttributedString: attr.string
+        default: nil
+        }
+
+        if !hasMarkedText(),
+           let str,
+           str.count == 1,
+           let ch = str.first,
+           selectedRange().length == 0,
+           handleSingleCharacter(ch)
+        {
+            return
+        }
+
+        if let str, str.count > 1 {
+            engine?.resetContext()
+        }
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
+    private func handleSingleCharacter(_ ch: Character) -> Bool {
+        guard let engine else { return false }
+        let clipboard = NSPasteboard.general.string(forType: .string)
+        let context = AppleMacroContext.current(clipboardText: clipboard)
+        guard let action = try? engine.processCharacter(ch, context: context) else {
+            return false
+        }
+        let priorDelete = max(0, action.deleteCharacters - 1)
+        applyReplacement(
+            priorCharacterDeleteCount: priorDelete,
+            insertText: action.insertText,
+            cursorBackCharacters: action.cursorBackCharacters
+        )
+        return true
+    }
+
+    private func applyReplacement(
+        priorCharacterDeleteCount: Int,
+        insertText: String,
+        cursorBackCharacters: Int
+    ) {
+        let current = self.string
+        let sel = selectedRange()
+        guard let caretRange = Range(NSRange(location: sel.location, length: 0), in: current) else {
+            return
+        }
+        let caretIdx = caretRange.lowerBound
+        var startIdx = caretIdx
+        for _ in 0..<priorCharacterDeleteCount where startIdx > current.startIndex {
+            startIdx = current.index(before: startIdx)
+        }
+        let targetNSRange = NSRange(startIdx..<caretIdx, in: current)
+        guard shouldChangeText(in: targetNSRange, replacementString: insertText) else {
+            return
+        }
+        textStorage?.replaceCharacters(in: targetNSRange, with: insertText)
+        didChangeText()
+
+        var cursorIdx = insertText.endIndex
+        for _ in 0..<cursorBackCharacters where cursorIdx > insertText.startIndex {
+            cursorIdx = insertText.index(before: cursorIdx)
+        }
+        let prefixUTF16 = insertText[..<cursorIdx].utf16.count
+        setSelectedRange(NSRange(location: targetNSRange.location + prefixUTF16, length: 0))
     }
 }
 #endif

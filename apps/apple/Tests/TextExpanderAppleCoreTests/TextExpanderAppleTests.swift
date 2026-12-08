@@ -301,4 +301,85 @@ final class TextExpanderAppleTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: secondFolder.appendingPathComponent(";renamed.md").path))
         XCTAssertEqual(vm.markdownFileURL(for: existing.id)?.lastPathComponent, ";renamed.md")
     }
+
+    func testPreInsertionEventTapAndTestPadAllBoundariesUndoAndTrailingNewlineRoundTrip() throws {
+        let ctx = AppleMacroContext(dateString: "2026-12-09", timeString: "10:15", clipboardText: nil)
+
+        // Simulates macOS CGEventTap & NSTextView pre-insertion interception (swallowing matching keydown).
+        func simulateTyping(_ sequence: String, into engine: CompactKeyboardEngine) throws -> String {
+            var doc = ""
+            for ch in sequence {
+                if ch == "\u{0008}" { // Backspace
+                    if let undo = engine.processBackspace() {
+                        doc = String(doc.dropLast(min(undo.fullInsertedCount, doc.count))) + undo.restoreText
+                    } else if !doc.isEmpty {
+                        doc.removeLast()
+                    }
+                    continue
+                }
+                if let action = try engine.processCharacter(ch, context: ctx) {
+                    let priorDelete = max(0, action.deleteCharacters - 1)
+                    doc = String(doc.dropLast(min(priorDelete, doc.count))) + action.insertText
+                } else {
+                    doc.append((ch == "\r") ? "\n" : ch)
+                }
+            }
+            return doc
+        }
+
+        // 1. Word Boundary: "jj " expands to "Alex Citizen " (single space, never double space) + Backspace undo
+        let wbEngine = CompactKeyboardEngine(entries: [
+            CompactIndexEntry(trigger: "jj", replacement: "Alex Citizen", boundary: .wordBoundary)
+        ])
+        XCTAssertEqual(try simulateTyping("jj ", into: wbEngine), "Alex Citizen ")
+        wbEngine.resetContext()
+        XCTAssertEqual(try simulateTyping("jj \u{0008}", into: wbEngine), "jj ")
+
+        // Word Boundary with macOS Return ('\r') normalizes cleanly to single '\n'
+        wbEngine.resetContext()
+        XCTAssertEqual(try simulateTyping("jj\r", into: wbEngine), "Alex Citizen\n")
+
+        // 2. Immediate: "jj" expands to "Alex Citizen" (zero trailing 'j') + Backspace undo
+        let immEngine = CompactKeyboardEngine(entries: [
+            CompactIndexEntry(trigger: "jj", replacement: "Alex Citizen", boundary: .immediate)
+        ])
+        XCTAssertEqual(try simulateTyping("jj", into: immEngine), "Alex Citizen")
+        immEngine.resetContext()
+        XCTAssertEqual(try simulateTyping("prefix-jj", into: immEngine), "prefix-Alex Citizen")
+        immEngine.resetContext()
+        XCTAssertEqual(try simulateTyping("jj\u{0008}", into: immEngine), "jj")
+
+        // 3. Delimiter: "jj" expands at start/after space with zero trailing 'j', suppressed mid-word
+        let delimEngine = CompactKeyboardEngine(entries: [
+            CompactIndexEntry(trigger: "jj", replacement: "Alex Citizen", boundary: .delimiter)
+        ])
+        XCTAssertEqual(try simulateTyping("jj", into: delimEngine), "Alex Citizen")
+        delimEngine.resetContext()
+        XCTAssertEqual(try simulateTyping("Hi jj", into: delimEngine), "Hi Alex Citizen")
+        delimEngine.resetContext()
+        XCTAssertEqual(try simulateTyping("ajj", into: delimEngine), "ajj")
+        delimEngine.resetContext()
+        XCTAssertEqual(try simulateTyping("jj\u{0008}", into: delimEngine), "jj")
+
+        // 4. Case-insensitive nested {{snippet:...}} lookup
+        let nestedEngine = CompactKeyboardEngine(entries: [
+            CompactIndexEntry(trigger: ";team", replacement: "Crispvane Team", boundary: .immediate, caseMode: .caseInsensitive),
+            CompactIndexEntry(trigger: ";bye", replacement: "Cheers, {{snippet:;TEAM}}", boundary: .immediate, caseMode: .exact),
+        ])
+        XCTAssertEqual(try nestedEngine.expandByTrigger(";bye", context: ctx)?.text, "Cheers, Crispvane Team")
+
+        // 5. Lossless Markdown round-trip when replacement intentionally ends with a trailing newline
+        let trailingNewlineEntry = CompactIndexEntry(
+            trigger: ";sigline",
+            replacement: "Best regards,\n",
+            boundary: .delimiter,
+            caseMode: .exact
+        )
+        let serialized = MarkdownSnippetStore.serializeMarkdown(trailingNewlineEntry)
+        let parsed = try XCTUnwrap(
+            MarkdownSnippetStore.parseMarkdown(serialized, fileURL: URL(fileURLWithPath: "/tmp/;sigline.md"))
+        )
+        XCTAssertEqual(parsed.replacement, "Best regards,\n")
+        XCTAssertEqual(parsed.boundary, .delimiter)
+    }
 }

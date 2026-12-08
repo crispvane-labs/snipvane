@@ -40,7 +40,14 @@ public struct AppleExpansionAction: Sendable, Equatable {
 
 public struct AppleUndoAction: Sendable, Equatable {
     public let deleteCharacters: Int
+    public let fullInsertedCount: Int
     public let restoreText: String
+
+    public init(deleteCharacters: Int, fullInsertedCount: Int? = nil, restoreText: String) {
+        self.deleteCharacters = deleteCharacters
+        self.fullInsertedCount = fullInsertedCount ?? (deleteCharacters + 1)
+        self.restoreText = restoreText
+    }
 }
 
 public enum CompactEngineError: Error, Sendable, Equatable {
@@ -51,7 +58,7 @@ public enum CompactEngineError: Error, Sendable, Equatable {
 public final class CompactKeyboardEngine: @unchecked Sendable {
     public static let maxBufferCharacters = 64
     public static let maxMacroDepth = 5
-    public static let defaultDelimiters = " \t\n.,;:!?()[]{}\"'/"
+    public static let defaultDelimiters = " \t\n\r.,;:!?()[]{}\"'/"
     private static let cursorToken = "$|"
 
     private let lock = NSLock()
@@ -148,14 +155,15 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
                 rebuildLookupTableLocked()
             }
 
+            let normalizedChar: Character = (ch == "\r") ? "\n" : ch
             lastUndo = nil
-            buffer.append(ch)
+            buffer.append(normalizedChar)
             if buffer.count > Self.maxBufferCharacters {
                 buffer.removeFirst(buffer.count - Self.maxBufferCharacters)
             }
 
             let hay = String(buffer)
-            let isDelim = delimiterChars.contains(ch)
+            let isDelim = delimiterChars.contains(normalizedChar)
 
             var matched: (entry: CompactIndexEntry, matchedRaw: String, trailingDelim: Character?)?
             for entry in entries {
@@ -172,12 +180,12 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
                        isPrecededByBoundary(prefix, delimiters: delimiterChars) {
                         matched = (entry, raw, nil)
                     }
-                case .wordBoundary:
+                    case .wordBoundary:
                     guard isDelim, hay.count > 1 else { break }
                     let withoutDelim = String(hay.dropLast())
                     if let (prefix, raw) = matchSuffix(withoutDelim, trigger: entry.trigger, mode: entry.caseMode),
                        isPrecededByBoundary(prefix, delimiters: delimiterChars) {
-                        matched = (entry, raw, ch)
+                        matched = (entry, raw, normalizedChar)
                     }
                 }
                 if matched != nil {
@@ -227,6 +235,7 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
                 buffer.removeAll(keepingCapacity: true)
                 return AppleUndoAction(
                     deleteCharacters: max(0, undo.insertedCount - 1),
+                    fullInsertedCount: undo.insertedCount,
                     restoreText: undo.originalTyped
                 )
             }
@@ -367,7 +376,11 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
                 if depth >= Self.maxMacroDepth || stack.contains(nested) {
                     throw CompactEngineError.macroRecursionLimit(trigger: nested, maxDepth: Self.maxMacroDepth)
                 }
-                if let nestedTemplate = byTrigger[nested] {
+                let resolvedTemplate: String? = byTrigger[nested] ?? entries.first(where: { entry in
+                    guard entry.caseMode != .exact else { return false }
+                    return entry.trigger.lowercased() == nested.lowercased()
+                })?.replacement
+                if let nestedTemplate = resolvedTemplate {
                     stack.append(nested)
                     let nestedRendered = try expandRecursive(
                         nestedTemplate,

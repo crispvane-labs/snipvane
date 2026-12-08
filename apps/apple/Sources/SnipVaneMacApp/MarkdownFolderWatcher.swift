@@ -33,10 +33,10 @@ public final class MarkdownFolderWatcher: ObservableObject {
             let src = DispatchSource.makeFileSystemObjectSource(
                 fileDescriptor: fd,
                 eventMask: [.write, .rename, .delete, .extend, .attrib],
-                queue: DispatchQueue.global(qos: .utility)
+                queue: .main
             )
             src.setEventHandler { [weak self] in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     self?.checkForChanges()
                 }
             }
