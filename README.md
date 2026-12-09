@@ -53,6 +53,8 @@ node --test apps/web-pwa/tests/*.test.mjs
 # Apple SwiftPM Suite & Native macOS App / DMG (macOS / iOS / visionOS targets)
 swift test --package-path apps/apple --scratch-path /tmp/txp-apple-build
 ./apps/apple/scripts/package_macos_dmg.sh
+# Official Developer ID notarized macOS release (see docs/MACOS_NOTARIZATION_GUIDE.md):
+# SNIPVANE_CODESIGN_IDENTITY="Developer ID Application: ..." SNIPVANE_NOTARY_PROFILE="..." ./apps/apple/scripts/notarize_release.sh
 
 # Android 16 KB & HarmonyOS NEXT Static + C++17 C-ABI Checks
 bash -n apps/android/scripts/build_rust_android_16kb.sh
