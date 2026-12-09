@@ -74,7 +74,9 @@ public enum CompactIndexCodec {
         return out
     }
 
-    public static func decode(_ data: Data) throws -> [CompactIndexEntry] {
+    public static func decode(_ input: Data) throws -> [CompactIndexEntry] {
+        // A slice keeps the indices of the buffer it was cut from, while everything below counts from zero.
+        let data = input.startIndex == 0 ? input : Data(input)
         var cursor = 0
         guard data.count >= 10 else {
             throw CompactIndexError.truncatedHeader
@@ -188,7 +190,10 @@ public enum CompactIndexCodec {
     private static func readLengthPrefixedUtf8(_ data: Data, _ cursor: inout Int) throws -> String {
         let byteLen = Int(try readUInt32LE(data, &cursor))
         let slice = try readBytes(data, &cursor, count: byteLen)
-        guard let decoded = String(data: slice, encoding: .utf8) else {
+        // `String(data:encoding:)` would drop a leading byte order mark. This repairs invalid bytes instead of failing,
+        // so the result has to match the input.
+        let decoded = String(decoding: slice, as: UTF8.self)
+        guard decoded.utf8.elementsEqual(slice) else {
             throw CompactIndexError.invalidUtf8String
         }
         return decoded

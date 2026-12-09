@@ -6,7 +6,9 @@ import UIKit
 /// Strict low-RAM (< 30 MB Jetsam safe), offline `UIInputViewController` operating identically
 /// with Allow Full Access OFF by reading only the `TXPX` index from the App Group container.
 open class KeyboardExtensionController: UIInputViewController {
-    private let engine = CompactKeyboardEngine()
+    let engine = CompactKeyboardEngine()
+    /// What the engine believed was before the caret when the previous key was pressed.
+    private var previousContext = ""
     private let stripStack = UIStackView()
 
     open var appGroupIdentifier: String {
@@ -48,9 +50,10 @@ open class KeyboardExtensionController: UIInputViewController {
             return
         }
 
+        syncEngineWithTextBeforeCaret()
         if let expansion = try? engine.processCharacter(ch, context: .current()) {
-            proxy.insertText(String(ch))
-            for _ in 0..<expansion.deleteCharacters {
+            // The last key is never inserted, so there is one character fewer to delete.
+            for _ in 0..<max(0, expansion.deleteCharacters - 1) {
                 proxy.deleteBackward()
             }
             proxy.insertText(expansion.insertText)
@@ -65,13 +68,32 @@ open class KeyboardExtensionController: UIInputViewController {
 
     public func handleBackspaceKey() {
         let proxy = textDocumentProxy
-        proxy.deleteBackward()
-        if let undo = engine.processBackspace() {
-            for _ in 0..<undo.deleteCharacters {
-                proxy.deleteBackward()
-            }
-            proxy.insertText(undo.restoreText)
+        syncEngineWithTextBeforeCaret()
+        guard let undo = engine.processBackspace() else {
+            proxy.deleteBackward()
+            return
         }
+        if !undo.textAfterCaret.isEmpty {
+            proxy.adjustTextPosition(byCharacterOffset: undo.textAfterCaret.count)
+        }
+        for _ in 0..<undo.fullInsertedCount {
+            proxy.deleteBackward()
+        }
+        proxy.insertText(undo.restoreText)
+    }
+
+    /// Notices when the caret was moved or the text was changed without this keyboard.
+    ///
+    /// iOS reports only the end of the text before the caret, often just the current line. That is no reason to forget
+    /// the rest, and neither is a report that is one key behind.
+    private func syncEngineWithTextBeforeCaret() {
+        let reported = textDocumentProxy.documentContextBeforeInput ?? ""
+        let expected = engine.contextBeforeCursor
+        let isEndOfExpected = reported.isEmpty ? expected.hasSuffix("\n") : expected.hasSuffix(reported)
+        if !isEndOfExpected {
+            engine.syncContextBeforeCursor(reported, olderContexts: [previousContext])
+        }
+        previousContext = expected
     }
 
     private func configureSuggestionStrip() {

@@ -5,8 +5,10 @@ import SwiftUI
 import TextExpanderAppleCore
 #if os(macOS)
 import AppKit
+public typealias SystemPasteboard = NSPasteboard
 #elseif canImport(UIKit)
 import UIKit
+public typealias SystemPasteboard = UIPasteboard
 #endif
 
 /// Local-first SwiftUI observable model obeying App Store Guideline 4.8 (zero upfront login wall)
@@ -26,43 +28,55 @@ public final class AppleVaultViewModel: ObservableObject {
     @Published public var isDeleteConfirmPresented: Bool = false
     @Published public private(set) var snippetsFolderPath: String = ""
 
+    /// The engine remembers 64 typed characters, and a trigger also needs the character before it and the delimiter
+    /// after it.
+    public static let maxTriggerLength = CompactKeyboardEngine.maxBufferCharacters - 2
+
+    private static let starterSnippets = [
+        CompactIndexEntry(trigger: ";date", replacement: "Today is {{date}}"),
+        CompactIndexEntry(trigger: ";meet", replacement: "Notes {{date}}:\n- $|"),
+    ]
+
     public let engine = CompactKeyboardEngine()
     private let keychain: any KeychainBacking
     private let appGroupStore: AppGroupIndexStore
     public let markdownStore: MarkdownSnippetStore?
+    private let pasteboard: SystemPasteboard
+    private var isFolderUnreadable = false
 
     public init(
         keychain: any KeychainBacking = AppleKeychainBacking(),
         appGroupStore: AppGroupIndexStore = AppGroupIndexStore(
             containerURL: FileManager.default.temporaryDirectory.appendingPathComponent("txp-apple-group")
         ),
-        markdownStore: MarkdownSnippetStore? = nil
+        markdownStore: MarkdownSnippetStore? = nil,
+        pasteboard: SystemPasteboard = .general
     ) {
         self.keychain = keychain
         self.appGroupStore = appGroupStore
         self.markdownStore = markdownStore
+        self.pasteboard = pasteboard
 
         if let mdStore = markdownStore {
             snippetsFolderPath = mdStore.folderURL.path
-            try? mdStore.ensureFolderExists()
-            if let mdEntries = try? mdStore.loadEntries(), !mdEntries.isEmpty {
-                entries = mdEntries
-            } else {
-                let starters = [
-                    CompactIndexEntry(trigger: ";date", replacement: "Today is {{date}}"),
-                    CompactIndexEntry(trigger: ";meet", replacement: "Notes {{date}}:\n- $|"),
-                ]
-                try? mdStore.saveAllEntries(starters)
-                entries = (try? mdStore.loadEntries()) ?? starters
+            do {
+                // The examples are only for a first launch. A folder that is already there may be empty on purpose.
+                if !FileManager.default.fileExists(atPath: mdStore.folderURL.path),
+                   !FileManager.default.fileExists(atPath: appGroupStore.indexFileURL.path)
+                {
+                    try mdStore.saveAllEntries(Self.starterSnippets)
+                }
+                entries = try mdStore.loadEntries()
+                try? appGroupStore.writeEntries(entries)
+                statusMessage = "Loaded \(entries.count) Markdown snippet(s) from \(mdStore.folderURL.lastPathComponent)."
+            } catch {
+                entries = (try? appGroupStore.loadEntries()) ?? []
+                reportUnreadableFolder(mdStore.folderURL, error)
             }
-            statusMessage = "Loaded \(entries.count) Markdown snippet(s) from \(mdStore.folderURL.lastPathComponent)."
         } else if let stored = try? appGroupStore.loadEntries(), !stored.isEmpty {
             entries = stored
         } else {
-            entries = [
-                CompactIndexEntry(trigger: ";date", replacement: "Today is {{date}}"),
-                CompactIndexEntry(trigger: ";meet", replacement: "Notes {{date}}:\n- $|"),
-            ]
+            entries = Self.starterSnippets
         }
         engine.loadEntries(entries)
     }
@@ -95,7 +109,15 @@ public final class AppleVaultViewModel: ObservableObject {
             statusMessage = "Enter both a trigger keyword and replacement phrase."
             return
         }
+        guard cleanTrigger.count <= Self.maxTriggerLength else {
+            statusMessage = "A trigger can have at most \(Self.maxTriggerLength) characters."
+            return
+        }
         let existingSameTrigger = entries.first { $0.trigger == cleanTrigger }
+        if let editingEntryID, let existingSameTrigger, existingSameTrigger.id != editingEntryID {
+            statusMessage = "\(cleanTrigger) is already used by another snippet. Choose a different trigger."
+            return
+        }
         let targetID = editingEntryID ?? existingSameTrigger?.id ?? UUID()
         let wasEditing = (editingEntryID != nil || existingSameTrigger != nil)
         let newEntry = CompactIndexEntry(
@@ -103,12 +125,18 @@ public final class AppleVaultViewModel: ObservableObject {
             trigger: cleanTrigger,
             replacement: replacementDraft,
             boundary: boundaryDraft,
-            caseMode: caseModeDraft
+            caseMode: caseModeDraft,
+            appExclusions: entries.first { $0.id == targetID }?.appExclusions ?? []
         )
         if let mdStore = markdownStore {
             do {
+                if !FileManager.default.fileExists(atPath: mdStore.folderURL.path) {
+                    // The folder is gone, but the list still shows what was in it. Those snippets must not disappear
+                    // because a new folder with only this one is created.
+                    try mdStore.saveAllEntries(entries)
+                }
                 let fileURL = try mdStore.saveEntry(newEntry)
-                entries = (try? mdStore.loadEntries()) ?? (entries + [newEntry])
+                entries = (try? mdStore.loadEntries()) ?? (entries.filter { $0.id != targetID } + [newEntry])
                 engine.loadEntries(entries)
                 editingEntryID = nil
                 triggerDraft = ""
@@ -121,7 +149,7 @@ public final class AppleVaultViewModel: ObservableObject {
                     : "Saved \(fileURL.lastPathComponent) in \(mdStore.folderURL.lastPathComponent)."
                 return
             } catch {
-                statusMessage = "Failed saving Markdown snippet: \(error)"
+                statusMessage = "Could not save \(cleanTrigger). \(error.localizedDescription)"
                 return
             }
         }
@@ -138,12 +166,21 @@ public final class AppleVaultViewModel: ObservableObject {
     }
 
     public func deleteEntry(id: UUID) {
-        if let mdStore = markdownStore {
-            try? mdStore.deleteEntry(id: id)
+        guard let entry = entries.first(where: { $0.id == id }) else { return }
+        do {
+            try markdownStore?.deleteEntry(id: id)
+        } catch {
+            statusMessage = "Could not delete \(entry.trigger). \(error.localizedDescription)"
+            return
         }
         entries.removeAll { $0.id == id }
         engine.loadEntries(entries)
-        exportCompactIndexToAppGroup()
+        do {
+            try appGroupStore.writeEntries(entries)
+            statusMessage = "Deleted \(entry.trigger)."
+        } catch {
+            statusMessage = "Deleted \(entry.trigger), but the keyboard index still contains it. \(error.localizedDescription)"
+        }
     }
 
     /// Reloads all `.md` files from the active Markdown folder (called automatically by the folder watcher).
@@ -151,15 +188,22 @@ public final class AppleVaultViewModel: ObservableObject {
         guard let mdStore = markdownStore else { return }
         do {
             let refreshed = try mdStore.loadEntries()
-            if refreshed != entries {
+            if refreshed != entries || isFolderUnreadable {
+                isFolderUnreadable = false
                 entries = refreshed
                 engine.loadEntries(entries)
                 try? appGroupStore.writeEntries(entries)
                 statusMessage = "Auto-synced \(entries.count) Markdown snippet(s) from \(mdStore.folderURL.lastPathComponent)."
             }
         } catch {
-            statusMessage = "Failed reloading Markdown folder: \(error)"
+            reportUnreadableFolder(mdStore.folderURL, error)
         }
+    }
+
+    private func reportUnreadableFolder(_ folder: URL, _ error: any Error) {
+        isFolderUnreadable = true
+        statusMessage = "Could not read \(folder.path), so the last \(entries.count) known snippet(s) are in use. "
+            + error.localizedDescription
     }
 
     /// Switches the active Markdown snippets folder, persists the choice, and loads (or initializes) its `.md` files.
@@ -174,7 +218,7 @@ public final class AppleVaultViewModel: ObservableObject {
             try? appGroupStore.writeEntries(entries)
             statusMessage = "Snippets folder changed to \(newURL.path) (\(entries.count) snippet(s))."
         } catch {
-            statusMessage = "Could not switch snippets folder: \(error)"
+            statusMessage = "Could not switch to \(newURL.path). \(error.localizedDescription)"
         }
     }
 
@@ -202,32 +246,41 @@ public final class AppleVaultViewModel: ObservableObject {
     }
 
     public func deleteAccountAndSyncedData() {
+        // Every step is attempted, so that one failure does not leave the rest of the data behind.
+        let files = Result { try markdownStore?.wipeAllMarkdownFiles() }
+        let credentialsAndIndex = Result {
+            try AppleAuthCoordinator.performAccountDeletionWipe(keychain: keychain, appGroupStore: appGroupStore)
+        }
+        entries = (try? markdownStore?.loadEntries()) ?? []
+        engine.loadEntries(entries)
+        syncPassphrase = ""
+        isDeleteConfirmPresented = false
         do {
-            try AppleAuthCoordinator.performAccountDeletionWipe(
-                keychain: keychain,
-                appGroupStore: appGroupStore
-            )
-            try markdownStore?.wipeAllMarkdownFiles()
-            entries = []
-            engine.loadEntries([])
-            syncPassphrase = ""
-            isDeleteConfirmPresented = false
+            try files.get()
+            try credentialsAndIndex.get()
             statusMessage = markdownStore != nil
                 ? "Deleted all local Markdown snippets, local cache, and Keychain items."
                 : "Wiped Keychain credentials and shared App Group TXPX vault."
         } catch {
-            statusMessage = "Deletion failed: \(error)"
+            statusMessage = "Part of the deletion failed. \(error.localizedDescription)"
         }
     }
 
     public func expandAndCopySnippet(trigger: String) {
         do {
-            if let expanded = try engine.expandByTrigger(trigger, context: .current()) {
-                copyTextToSystemPasteboard(expanded.text)
+            // The shared engine refuses to expand while any app has a password field open. That protects typing, but
+            // this is an explicit request to copy.
+            let expanded = try CompactKeyboardEngine(entries: entries).expandByTrigger(
+                trigger,
+                context: .current(),
+                clipboard: { self.pasteboard.textForMacros }
+            )
+            if let expanded {
+                copyText(expanded.text, to: pasteboard)
                 statusMessage = "Copied expanded phrase for \(trigger)."
             }
         } catch {
-            statusMessage = "Failed expanding \(trigger): \(error)"
+            statusMessage = "Could not expand \(trigger). \(error.localizedDescription)"
         }
     }
 }
@@ -287,12 +340,12 @@ public struct TextExpanderVaultView: View {
             }
             .navigationTitle("Snippet Vault")
             .alert("Delete Account & Synced Data?", isPresented: $model.isDeleteConfirmPresented) {
-                Button("Erase Local & Cloud Data", role: .destructive) {
+                Button("Erase Local Data", role: .destructive) {
                     model.deleteAccountAndSyncedData()
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Clears Keychain tokens, resets local vault state, and erases shared TXPX storage.")
+                Text("Clears Keychain tokens, resets local vault state, and erases shared TXPX storage. Data that other devices synced to Google Drive is not deleted.")
             }
         }
     }
@@ -349,13 +402,29 @@ public struct SpatialSnippetPickerView: View {
     }
 }
 
-private func copyTextToSystemPasteboard(_ text: String) {
+extension SystemPasteboard {
+    /// Text for the `{{clipboard}}` macro. Passwords copied from a password manager are left out, as the privacy
+    /// policy promises.
+    public var textForMacros: String? {
 #if os(macOS)
-    let pasteboard = NSPasteboard.general
+        let concealed: Set<NSPasteboard.PasteboardType> = [
+            .init("org.nspasteboard.ConcealedType"),
+            .init("com.agilebits.onepassword"),
+        ]
+        guard concealed.isDisjoint(with: types ?? []) else { return nil }
+        return string(forType: .string)
+#else
+        return string
+#endif
+    }
+}
+
+private func copyText(_ text: String, to pasteboard: SystemPasteboard) {
+#if os(macOS)
     pasteboard.clearContents()
     pasteboard.setString(text, forType: .string)
 #elseif canImport(UIKit)
-    UIPasteboard.general.string = text
+    pasteboard.string = text
 #endif
 }
 #endif

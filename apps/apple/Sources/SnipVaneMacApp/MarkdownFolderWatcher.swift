@@ -14,6 +14,7 @@ public final class MarkdownFolderWatcher: ObservableObject {
     private var source: DispatchSourceFileSystemObject?
     private var pollTimer: Timer?
     private var lastFingerprint: String = ""
+    private var check: Task<Void, Never>?
 
     public init(store: MarkdownSnippetStore, onChange: @escaping @MainActor () -> Void) {
         self.store = store
@@ -23,7 +24,6 @@ public final class MarkdownFolderWatcher: ObservableObject {
 
     public func restartWatching() {
         stopWatching()
-        try? store.ensureFolderExists()
         lastFingerprint = store.directoryFingerprint()
 
         let path = store.folderURL.path
@@ -54,14 +54,23 @@ public final class MarkdownFolderWatcher: ObservableObject {
         }
     }
 
+    /// Looks at the folder in the background. The main thread also handles every key press on the system, so a large
+    /// folder or a slow drive must not hold it up.
     public func checkForChanges() {
-        let current = store.directoryFingerprint()
-        guard current != lastFingerprint else { return }
-        lastFingerprint = current
-        onChange()
+        guard check == nil else { return }
+        check = Task { [weak self, store] in
+            let current = await Task.detached(priority: .utility) { store.directoryFingerprint() }.value
+            guard let self, !Task.isCancelled else { return }
+            check = nil
+            guard current != lastFingerprint else { return }
+            lastFingerprint = current
+            onChange()
+        }
     }
 
     public func stopWatching() {
+        check?.cancel()
+        check = nil
         pollTimer?.invalidate()
         pollTimer = nil
         if let src = source {

@@ -173,8 +173,10 @@ public enum AppleAuthCoordinator {
         keychain: any KeychainBacking,
         appGroupStore: AppGroupIndexStore
     ) throws {
-        try keychain.wipeAll()
+        // A Keychain error must not leave snippet text on disk.
+        let credentials = Result { try keychain.wipeAll() }
         try appGroupStore.wipeIndex()
+        try credentials.get()
     }
 
     private static func randomBytes(count: Int) throws -> Data {

@@ -45,5 +45,10 @@ let package = Package(
             dependencies: ["TextExpanderAppleCore", "TextExpanderAppleUI"],
             path: "Tests/TextExpanderAppleCoreTests"
         ),
+        .testTarget(
+            name: "SnipVaneMacAppTests",
+            dependencies: ["SnipVaneMacApp", "TextExpanderAppleCore", "TextExpanderAppleUI"],
+            path: "Tests/SnipVaneMacAppTests"
+        ),
     ]
 )

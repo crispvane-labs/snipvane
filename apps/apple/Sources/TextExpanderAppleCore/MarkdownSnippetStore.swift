@@ -7,16 +7,16 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
     public static let defaultFolderName = "SnipVane"
     public static let folderPreferenceKey = "com.crispvane.snipvane.snippetsFolderPath"
     public static let folderBookmarkPreferenceKey = "com.crispvane.snipvane.snippetsFolderBookmark"
+    private static let maxFilenameStemBytes = 180
 
     private let lock = NSLock()
     private var currentFolderURL: URL
     private var fileByEntryID: [UUID: URL] = [:]
     private var activeSecurityScopedURL: URL?
+    private let deleteFile: @Sendable (URL) throws -> Void
 
     public static func defaultDocumentsSnipVaneURL() -> URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents", isDirectory: true)
-        return docs.appendingPathComponent(defaultFolderName, isDirectory: true)
+        URL.documentsDirectory.appendingPathComponent(defaultFolderName, isDirectory: true)
     }
 
     public static func resolvedInitialFolderURL(userDefaults: UserDefaults = .standard) -> URL {
@@ -50,9 +50,26 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
         return defaultDocumentsSnipVaneURL()
     }
 
-    public init(folderURL: URL) {
+    /// `deleteFile` decides what deleting one snippet does to its file.
+    public init(
+        folderURL: URL,
+        deleteFile: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+    ) {
         self.currentFolderURL = folderURL
+        self.deleteFile = deleteFile
     }
+
+#if os(macOS)
+    /// Deletes a file so that it can be put back from the Trash. Drives without a Trash delete it for good.
+    @Sendable
+    public static func moveToTrash(_ url: URL) throws {
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        } catch {
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+#endif
 
     deinit {
 #if os(macOS)
@@ -64,6 +81,12 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
         lock.withLock { currentFolderURL }
     }
 
+    /// The folder files are read from and written to. A symbolic link to a folder cannot be listed, so it is
+    /// followed first, and every file URL is built from this one path.
+    private var resolvedFolderURL: URL {
+        folderURL.resolvingSymlinksInPath()
+    }
+
     public func fileURL(for id: UUID) -> URL? {
         lock.withLock { fileByEntryID[id] }
     }
@@ -72,12 +95,19 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
 #if os(macOS)
         let didStart = newURL.startAccessingSecurityScopedResource()
 #endif
-        try FileManager.default.createDirectory(at: newURL, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: newURL, withIntermediateDirectories: true)
+        } catch {
+#if os(macOS)
+            if didStart {
+                newURL.stopAccessingSecurityScopedResource()
+            }
+#endif
+            throw error
+        }
         lock.withLock {
 #if os(macOS)
-            if let previous = activeSecurityScopedURL, previous != newURL {
-                previous.stopAccessingSecurityScopedResource()
-            }
+            activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
             activeSecurityScopedURL = didStart ? newURL : nil
 #endif
             currentFolderURL = newURL
@@ -85,13 +115,13 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
         }
         userDefaults?.set(newURL.path, forKey: Self.folderPreferenceKey)
 #if os(macOS)
-        if let bookmarkData = try? newURL.bookmarkData(
+        // Without a bookmark for the new folder, the old one has to go, or the next launch would open the old folder.
+        let bookmarkData = try? newURL.bookmarkData(
             options: [.withSecurityScope],
             includingResourceValuesForKeys: nil,
             relativeTo: nil
-        ) {
-            userDefaults?.set(bookmarkData, forKey: Self.folderBookmarkPreferenceKey)
-        }
+        )
+        userDefaults?.set(bookmarkData, forKey: Self.folderBookmarkPreferenceKey)
 #endif
     }
 
@@ -103,71 +133,44 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
     /// Computes a lightweight fingerprint of all `.md` files (filename + modification date + byte size)
     /// so external additions, edits, renames, and deletions are detected reliably.
     public func directoryFingerprint() -> String {
-        let dir = folderURL
-        guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: dir,
-            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return ""
+        guard let files = try? Self.snippetFiles(in: resolvedFolderURL) else {
+            return "unreadable"
         }
-        let parts = urls
-            .filter { $0.pathExtension.lowercased() == "md" }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            .map { url -> String in
-                let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-                let mtime = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
-                let size = values?.fileSize ?? 0
-                return "\(url.lastPathComponent)|\(size)|\(mtime)"
-            }
-        return parts.joined(separator: "\n")
+        return files
+            .map { "\($0.name)|\($0.size)|\($0.modified)" }
+            .joined(separator: "\n")
     }
 
     /// Loads every `.md` file in the configured folder into `CompactIndexEntry` records.
+    /// Reads every snippet in the folder. A missing folder is an error: it may have been moved, or be on a drive that is
+    /// not connected, and creating an empty one would be in the way when it comes back.
     public func loadEntries() throws -> [CompactIndexEntry] {
-        try ensureFolderExists()
-        let dir = folderURL
-        let urls = try FileManager.default.contentsOfDirectory(
-            at: dir,
-            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        )
-        let mdFiles = urls
-            .filter { $0.pathExtension.lowercased() == "md" }
-            .sorted { lhs, rhs in
-                // Sort newest-modified first so if duplicate .md files exist for the same trigger,
-                // the most recently updated snippet settings (e.g. updated boundary mode) win cleanly.
-                let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                if lDate != rDate {
-                    return lDate > rDate
-                }
-                return lhs.lastPathComponent.localizedStandardCompare(rhs.lastPathComponent) == .orderedAscending
+        // Sort newest-modified first so if duplicate .md files exist for the same trigger,
+        // the most recently updated snippet settings (e.g. updated boundary mode) win cleanly.
+        let files = try Self.snippetFiles(in: resolvedFolderURL).sorted { lhs, rhs in
+            if lhs.modified != rhs.modified {
+                return lhs.modified > rhs.modified
             }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
 
-        var loaded: [CompactIndexEntry] = []
+        var loaded: [LoadedFile] = []
         var seenTriggers = Set<String>()
-        var mapping: [UUID: URL] = [:]
-
-        for url in mdFiles {
-            guard let content = try? String(contentsOf: url, encoding: .utf8) else {
-                continue
-            }
-            if let entry = Self.parseMarkdown(content, fileURL: url) {
-                if seenTriggers.contains(entry.trigger) {
-                    continue
-                }
-                seenTriggers.insert(entry.trigger)
-                loaded.append(entry)
-                mapping[entry.id] = url
-            }
+        for file in files {
+            guard let text = Self.readText(at: file.url),
+                  let entry = Self.parseMarkdown(text, fileURL: file.url),
+                  !file.name.hasPrefix(".") || Self.isSnippetHiddenByVersion102(file, text: text, trigger: entry.trigger),
+                  seenTriggers.insert(entry.trigger).inserted
+            else { continue }
+            loaded.append(LoadedFile(file: file, entry: entry))
         }
+        loaded = Self.separatingSharedIDs(loaded, knownFiles: lock.withLock { fileByEntryID })
+        loaded.sort { $0.entry.trigger.localizedStandardCompare($1.entry.trigger) == .orderedAscending }
 
-        loaded.sort { $0.trigger.localizedStandardCompare($1.trigger) == .orderedAscending }
         lock.withLock {
-            fileByEntryID = mapping
+            fileByEntryID = Dictionary(uniqueKeysWithValues: loaded.map { ($0.entry.id, $0.file.url) })
         }
-        return loaded
+        return loaded.map(\.entry)
     }
 
     /// Saves a single snippet as its own Markdown file inside the active folder.
@@ -175,30 +178,26 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
     @discardableResult
     public func saveEntry(_ entry: CompactIndexEntry) throws -> URL {
         try ensureFolderExists()
-        let dir = folderURL
         let existingURL = lock.withLock { fileByEntryID[entry.id] }
-        let desiredStem = Self.sanitizedFilenameStem(from: entry.trigger)
-        let targetURL: URL
-        var oldURLToRemove: URL? = nil
+        let existingText = existingURL.flatMap(Self.readText)
 
-        if let existingURL {
-            let currentStem = existingURL.deletingPathExtension().lastPathComponent
-            if currentStem == desiredStem {
-                targetURL = existingURL
-            } else {
-                targetURL = uniqueFileURL(for: entry, in: dir)
-                if targetURL != existingURL {
-                    oldURLToRemove = existingURL
-                }
-            }
+        let targetURL: URL
+        if let existingURL, let existingText, !existingURL.lastPathComponent.hasPrefix("."),
+           Self.parseMarkdown(existingText, fileURL: existingURL)?.trigger == entry.trigger
+        {
+            targetURL = existingURL
         } else {
-            targetURL = uniqueFileURL(for: entry, in: dir)
+            targetURL = Self.availableFileURL(for: entry, in: resolvedFolderURL, replacing: existingURL)
         }
 
-        let markdown = Self.serializeMarkdown(entry)
-        try markdown.write(to: targetURL, atomically: true, encoding: .utf8)
-        if let oldURLToRemove, FileManager.default.fileExists(atPath: oldURLToRemove.path) {
-            try? FileManager.default.removeItem(at: oldURLToRemove)
+        let markdown = Self.serializeMarkdown(
+            entry,
+            otherFrontmatter: existingText.map { Self.frontmatterOfOtherApps(in: Self.splitFrontmatter($0).lines) } ?? []
+        )
+        // An atomic write replaces a symbolic link with a file, so write to the file it points to.
+        try markdown.write(to: targetURL.resolvingSymlinksInPath(), atomically: true, encoding: .utf8)
+        if let existingURL, !Self.isSameFile(existingURL, targetURL) {
+            try? FileManager.default.removeItem(at: existingURL)
         }
         lock.withLock {
             fileByEntryID[entry.id] = targetURL
@@ -216,28 +215,153 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
 
     /// Deletes the Markdown file associated with `id` (if present).
     public func deleteEntry(id: UUID) throws {
-        let url = lock.withLock { fileByEntryID.removeValue(forKey: id) }
-        if let url, FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
+        guard let url = lock.withLock({ fileByEntryID[id] }) else { return }
+        if FileManager.default.fileExists(atPath: url.path) {
+            try deleteFile(url)
         }
+        // Forget the file only now, so that a failed attempt can be repeated.
+        lock.withLock { fileByEntryID[id] = nil }
     }
 
     /// Removes all `.md` snippet files inside the active folder (used by Delete Local Vault).
     public func wipeAllMarkdownFiles() throws {
-        let dir = folderURL
-        guard FileManager.default.fileExists(atPath: dir.path) else { return }
-        let urls = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-        for url in urls where url.pathExtension.lowercased() == "md" {
-            try FileManager.default.removeItem(at: url)
+        let folder = resolvedFolderURL
+        guard FileManager.default.fileExists(atPath: folder.path) else { return }
+        var firstError: (any Error)?
+        for file in try Self.snippetFiles(in: folder) {
+            do {
+                try FileManager.default.removeItem(at: file.url)
+            } catch {
+                firstError = firstError ?? error
+            }
         }
         lock.withLock {
             fileByEntryID.removeAll()
         }
+        if let firstError {
+            throw firstError
+        }
+    }
+
+    // MARK: - Files
+
+    private struct SnippetFile {
+        let url: URL
+        let name: String
+        let size: Int64
+        /// Nanoseconds since 1970.
+        let modified: Int64
+    }
+
+    private struct LoadedFile {
+        let file: SnippetFile
+        var entry: CompactIndexEntry
+    }
+
+    /// Lists the `.md` files in `folder` by name. Folders and the `._name` files that macOS adds on some drives are
+    /// left out. This runs every 1.5 seconds, and `stat` is much cheaper than URL resource values.
+    private static func snippetFiles(in folder: URL) throws -> [SnippetFile] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            .filter { $0.lowercased().hasSuffix(".md") && !$0.hasPrefix("._") }
+            .sorted()
+            .compactMap { name in
+                let url = folder.appendingPathComponent(name, isDirectory: false)
+                var info = stat()
+                guard stat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+                return SnippetFile(
+                    url: url,
+                    name: name,
+                    size: Int64(info.st_size),
+                    modified: Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec)
+                )
+            }
+    }
+
+    /// Reads UTF-8, or UTF-16 with a byte order mark. Other encodings are skipped: a wrong guess would corrupt the
+    /// text the next time the snippet is saved.
+    private static func readText(at url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let isUTF16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+        return String(data: data, encoding: isUTF16 ? .utf16 : .utf8)
+    }
+
+    /// Version 1.0.2 saved a trigger such as `.sig` as the hidden file `.sig.md` and then never read it again.
+    /// Those snippets are still loaded. All other hidden files are ignored.
+    private static func isSnippetHiddenByVersion102(_ file: SnippetFile, text: String, trigger: String) -> Bool {
+        trigger.hasPrefix(".")
+            && splitFrontmatter(text).lines.contains { frontmatterKey(of: $0) == "trigger" }
+            && ("_" + file.name.dropFirst()).hasPrefix(sanitizedFilenameStem(from: trigger))
+    }
+
+    /// Duplicating a file in Finder also duplicates the ID inside it, and two entries with one ID would edit and
+    /// delete each other's file. The file already known by that ID keeps it. Every other copy gets its own.
+    private static func separatingSharedIDs(_ loaded: [LoadedFile], knownFiles: [UUID: URL]) -> [LoadedFile] {
+        var owners: [UUID: SnippetFile] = [:]
+        for item in loaded {
+            if let owner = owners[item.entry.id] {
+                let knownFile = knownFiles[item.entry.id]
+                guard owner.url != knownFile, item.file.url == knownFile || item.file.name < owner.name else { continue }
+            }
+            owners[item.entry.id] = item.file
+        }
+        guard owners.count < loaded.count else { return loaded }
+
+        var usedIDs = Set(owners.keys)
+        return loaded.map { item in
+            if owners[item.entry.id]?.url == item.file.url {
+                return item
+            }
+            var seed = item.file.name
+            while !usedIDs.insert(deterministicUUID(for: seed)).inserted {
+                seed += "+"
+            }
+            var separated = item
+            separated.entry = CompactIndexEntry(
+                id: deterministicUUID(for: seed),
+                trigger: item.entry.trigger,
+                replacement: item.entry.replacement,
+                boundary: item.entry.boundary,
+                caseMode: item.entry.caseMode,
+                appExclusions: item.entry.appExclusions
+            )
+            return separated
+        }
+    }
+
+    /// The first unused file name for a snippet. `existing` is the snippet's current file, which may be reused.
+    private static func availableFileURL(for entry: CompactIndexEntry, in folder: URL, replacing existing: URL?) -> URL {
+        let stem = sanitizedFilenameStem(from: entry.trigger)
+        let shortID = entry.id.uuidString.prefix(8).lowercased()
+        var name = stem
+        var attempt = 1
+        while true {
+            let candidate = folder.appendingPathComponent("\(name).md", isDirectory: false)
+            if !FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+            if let existing, isSameFile(existing, candidate) {
+                return candidate
+            }
+            name = attempt == 1 ? "\(stem)-\(shortID)" : "\(stem)-\(shortID)-\(attempt)"
+            attempt += 1
+        }
+    }
+
+    /// Compares files rather than paths: one file can be reached through several paths, and deleting the "old" path
+    /// after a save must never delete the file that was just written.
+    private static func isSameFile(_ lhs: URL, _ rhs: URL) -> Bool {
+        var left = stat()
+        var right = stat()
+        return lstat(lhs.path, &left) == 0 && lstat(rhs.path, &right) == 0
+            && left.st_dev == right.st_dev && left.st_ino == right.st_ino
     }
 
     // MARK: - Markdown Serialization & Parsing
 
-    public static func serializeMarkdown(_ entry: CompactIndexEntry) -> String {
+    private static let ownFrontmatterKeys: Set<String> = ["id", "trigger", "boundary", "casemode"]
+
+    /// `otherFrontmatter` holds lines that belong to other apps and are written back unchanged.
+    public static func serializeMarkdown(_ entry: CompactIndexEntry, otherFrontmatter: [String] = []) -> String {
         let boundaryName: String = switch entry.boundary {
         case .immediate: "immediate"
         case .delimiter: "delimiter"
@@ -248,56 +372,36 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
         case .caseInsensitive: "caseInsensitive"
         case .propagateCase: "propagateCase"
         }
-        return """
-        ---
-        id: \(entry.id.uuidString)
-        trigger: \(entry.trigger)
-        boundary: \(boundaryName)
-        caseMode: \(caseModeName)
-        ---
-        \(entry.replacement)
-        """ + "\n"
+        let lines = [
+            "---",
+            "id: \(entry.id.uuidString)",
+            "trigger: \(frontmatterValue(for: entry.trigger))",
+            "boundary: \(boundaryName)",
+            "caseMode: \(caseModeName)",
+        ] + otherFrontmatter + [
+            "---",
+            entry.replacement,
+        ]
+        return lines.joined(separator: "\n") + "\n"
     }
 
     public static func parseMarkdown(_ raw: String, fileURL: URL) -> CompactIndexEntry? {
-        let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n")
-        var id: UUID?
-        var trigger: String?
-        var boundary: AppleTriggerBoundary = .wordBoundary
-        var caseMode: AppleCaseMode = .exact
-        var body = normalized
-
-        if normalized.hasPrefix("---\n") {
-            let afterOpen = normalized.index(normalized.startIndex, offsetBy: 4)
-            if let closeRange = normalized[afterOpen...].range(of: "\n---\n") {
-                let header = String(normalized[afterOpen..<closeRange.lowerBound])
-                body = String(normalized[closeRange.upperBound...])
-                for line in header.split(separator: "\n", omittingEmptySubsequences: true) {
-                    guard let colon = line.firstIndex(of: ":") else { continue }
-                    let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-                    let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-                    switch key {
-                    case "id":
-                        id = UUID(uuidString: val)
-                    case "trigger":
-                        trigger = stripMatchingQuotes(val)
-                    case "boundary":
-                        switch val.lowercased() {
-                        case "immediate": boundary = .immediate
-                        case "delimiter": boundary = .delimiter
-                        default: boundary = .wordBoundary
-                        }
-                    case "casemode":
-                        switch val.lowercased() {
-                        case "caseinsensitive": caseMode = .caseInsensitive
-                        case "propagatecase": caseMode = .propagateCase
-                        default: caseMode = .exact
-                        }
-                    default:
-                        break
-                    }
-                }
-            }
+        var values: [String: String] = [:]
+        var (frontmatter, body) = splitFrontmatter(raw)
+        for line in frontmatter {
+            // SnipVane's own keys come first, so a nested key of the same name in another app's data is ignored.
+            guard let key = frontmatterKey(of: line), values[key] == nil, let colon = line.firstIndex(of: ":") else { continue }
+            values[key] = stripMatchingQuotes(line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces))
+        }
+        let boundary: AppleTriggerBoundary = switch values["boundary"]?.lowercased() {
+        case "immediate": .immediate
+        case "delimiter": .delimiter
+        default: .wordBoundary
+        }
+        let caseMode: AppleCaseMode = switch values["casemode"]?.lowercased() {
+        case "caseinsensitive": .caseInsensitive
+        case "propagatecase": .propagateCase
+        default: .exact
         }
 
         // Trim a single trailing newline introduced by text editors, while preserving intentional inner newlines.
@@ -305,16 +409,15 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
             body.removeLast()
         }
 
-        let resolvedTrigger = (trigger?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+        let resolvedTrigger = (values["trigger"]?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
             ?? fileURL.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !resolvedTrigger.isEmpty, !body.isEmpty else {
             return nil
         }
 
-        let resolvedID = id ?? deterministicUUID(for: fileURL.lastPathComponent)
         return CompactIndexEntry(
-            id: resolvedID,
+            id: values["id"].flatMap(UUID.init(uuidString:)) ?? deterministicUUID(for: fileURL.lastPathComponent),
             trigger: resolvedTrigger,
             replacement: body,
             boundary: boundary,
@@ -322,25 +425,78 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
         )
     }
 
-    private func uniqueFileURL(for entry: CompactIndexEntry, in dir: URL) -> URL {
-        let base = Self.sanitizedFilenameStem(from: entry.trigger)
-        let candidate = dir.appendingPathComponent("\(base).md", isDirectory: false)
-        if !FileManager.default.fileExists(atPath: candidate.path) {
-            return candidate
+    /// Splits a file into its `---` delimited frontmatter lines and the text below them.
+    private static func splitFrontmatter(_ raw: String) -> (lines: [String], body: String) {
+        var text = raw.replacingOccurrences(of: "\r\n", with: "\n")
+        if text.unicodeScalars.first == "\u{FEFF}" {
+            text.unicodeScalars.removeFirst()
         }
-        let shortID = String(entry.id.uuidString.prefix(8)).lowercased()
-        return dir.appendingPathComponent("\(base)-\(shortID).md", isDirectory: false)
+        func isMarker(_ line: Substring) -> Bool {
+            line.hasPrefix("---") && line.dropFirst(3).allSatisfy(\.isWhitespace)
+        }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard let first = lines.first, isMarker(first), let end = lines.dropFirst().firstIndex(where: isMarker) else {
+            return ([], text)
+        }
+        let frontmatter = lines[1..<end].map(String.init)
+        // Text that merely starts with a horizontal rule has no keys between its rules.
+        guard frontmatter.isEmpty || frontmatter.contains(where: { frontmatterKey(of: $0) != nil }) else {
+            return ([], text)
+        }
+        return (frontmatter, lines[(end + 1)...].joined(separator: "\n"))
+    }
+
+    /// The lowercased key of a `key: value` line, or `nil` for comments, list items and plain text.
+    private static func frontmatterKey(of line: String) -> String? {
+        guard let colon = line.firstIndex(of: ":") else { return nil }
+        let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+        let value = line[line.index(after: colon)...]
+        guard !key.isEmpty, key.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }),
+              ownFrontmatterKeys.contains(key) || value.first?.isWhitespace != false
+        else { return nil }
+        return key
+    }
+
+    /// Lines other apps keep in the frontmatter, such as Obsidian's `tags` and `aliases`.
+    private static func frontmatterOfOtherApps(in lines: [String]) -> [String] {
+        var keepsNestedLines = false
+        return lines.filter { line in
+            if line.hasPrefix("#") {
+                return true
+            }
+            if line.first?.isWhitespace == false, let key = frontmatterKey(of: line) {
+                keepsNestedLines = !ownFrontmatterKeys.contains(key)
+            }
+            return keepsNestedLines
+        }
+    }
+
+    /// A trigger as it can be written on one frontmatter line and read back unchanged.
+    private static func frontmatterValue(for trigger: String) -> String {
+        let singleLine = trigger.components(separatedBy: .newlines).joined(separator: " ")
+        // Quotes around a value are removed when it is read, so a trigger that has its own gets an extra pair.
+        guard stripMatchingQuotes(singleLine) != singleLine else { return singleLine }
+        let quote = singleLine.hasPrefix("\"") ? "'" : "\""
+        return quote + singleLine + quote
     }
 
     public static func sanitizedFilenameStem(from trigger: String) -> String {
-        let forbidden = CharacterSet(charactersIn: "/:\\*?\"<>|\0")
-        let cleaned = trigger
+        let forbidden = CharacterSet(charactersIn: "/:\\*?\"<>|\0").union(.newlines)
+        var cleaned = trigger
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .components(separatedBy: forbidden)
             .joined(separator: "_")
             .replacingOccurrences(of: "..", with: "_")
         if cleaned.isEmpty || cleaned == "." {
             return "snippet"
+        }
+        // A leading dot would make the file hidden.
+        if cleaned.hasPrefix(".") {
+            cleaned = "_" + cleaned.dropFirst()
+        }
+        // File names are limited to 255 bytes, and an ID, the extension and a temporary suffix are added to this.
+        while cleaned.utf8.count > maxFilenameStemBytes {
+            cleaned.removeLast()
         }
         return cleaned
     }

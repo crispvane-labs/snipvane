@@ -120,7 +120,8 @@ final class TextExpanderAppleTests: XCTestCase {
         }
         let noteHit = try engine.processCharacter(" ", context: ctx)
         XCTAssertEqual(noteHit?.insertText, "Item (Agenda):  tail ")
-        XCTAssertEqual(noteHit?.cursorBackCharacters, 5)
+        // Everything right of the caret: " tail" plus the re-typed space.
+        XCTAssertEqual(noteHit?.cursorBackCharacters, 6)
 
         // Secure password fields zero buffered keystrokes and block expansion.
         engine.setSecureField(true)

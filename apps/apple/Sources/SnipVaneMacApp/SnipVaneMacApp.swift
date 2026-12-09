@@ -7,9 +7,13 @@ import TextExpanderAppleUI
 
 @main
 struct SnipVaneMacApp: App {
+    private static let mainWindowID = "main"
+
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var vaultModel: AppleVaultViewModel
     @StateObject private var expander: GlobalMacExpander
     @StateObject private var folderWatcher: MarkdownFolderWatcher
+    @State private var isMainWindowOpen: Bool = false
     @State private var isHelpLegalPresented: Bool = false
     @State private var helpLegalTab: HelpLegalTab = .help
 
@@ -20,7 +24,7 @@ struct SnipVaneMacApp: App {
         let appGroupStore = AppGroupIndexStore(containerURL: vaultDir)
 
         let snippetsFolder = MarkdownSnippetStore.resolvedInitialFolderURL()
-        let mdStore = MarkdownSnippetStore(folderURL: snippetsFolder)
+        let mdStore = MarkdownSnippetStore(folderURL: snippetsFolder, deleteFile: MarkdownSnippetStore.moveToTrash)
         let model = AppleVaultViewModel(
             keychain: AppleKeychainBacking(),
             appGroupStore: appGroupStore,
@@ -34,7 +38,7 @@ struct SnipVaneMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("SnipVane") {
+        WindowGroup("SnipVane", id: Self.mainWindowID) {
             SnipVaneMainView(
                 model: vaultModel,
                 expander: expander,
@@ -43,29 +47,24 @@ struct SnipVaneMacApp: App {
                 helpLegalTab: $helpLegalTab
             )
             .frame(minWidth: 800, minHeight: 620)
+            .onAppear { isMainWindowOpen = true }
+            .onDisappear { isMainWindowOpen = false }
         }
         .defaultSize(width: 900, height: 680)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("About SnipVane") {
-                    helpLegalTab = .about
-                    isHelpLegalPresented = true
-                }
+                Button("About SnipVane") { showHelp(.about) }
+            }
+            // One window is enough: a second would show the same snippets and open every sheet and alert twice.
+            CommandGroup(replacing: .newItem) {
+                Button("Show SnipVane Window") { showMainWindow() }
+                    .keyboardShortcut("n", modifiers: .command)
             }
             CommandGroup(replacing: .help) {
-                Button("SnipVane Help & Macros") {
-                    helpLegalTab = .help
-                    isHelpLegalPresented = true
-                }
-                .keyboardShortcut("?", modifiers: .command)
-                Button("Privacy & Security Notice") {
-                    helpLegalTab = .privacy
-                    isHelpLegalPresented = true
-                }
-                Button("Legal, Trademark & Licenses") {
-                    helpLegalTab = .legal
-                    isHelpLegalPresented = true
-                }
+                Button("SnipVane Help & Macros") { showHelp(.help) }
+                    .keyboardShortcut("?", modifiers: .command)
+                Button("Privacy & Security Notice") { showHelp(.privacy) }
+                Button("Legal, Trademark & Licenses") { showHelp(.legal) }
             }
         }
 
@@ -97,11 +96,8 @@ struct SnipVaneMacApp: App {
                     expander.openAccessibilitySettings()
                 }
 #endif
-                Button("Help, Privacy & Legal…") {
-                    helpLegalTab = .help
-                    isHelpLegalPresented = true
-                    NSApplication.shared.activate(ignoringOtherApps: true)
-                }
+                Button("Show SnipVane Window") { showMainWindow() }
+                Button("Help, Privacy & Legal…") { showHelp(.help) }
                 Divider()
                 Button("Quit SnipVane") {
                     NSApplication.shared.terminate(nil)
@@ -110,6 +106,27 @@ struct SnipVaneMacApp: App {
             }
             .padding(6)
         }
+    }
+
+    private func showHelp(_ tab: HelpLegalTab) {
+        helpLegalTab = tab
+        isHelpLegalPresented = true
+        showMainWindow()
+    }
+
+    /// Brings the window to the front, or opens it again if the user closed it. The app keeps running without one.
+    private func showMainWindow() {
+        let app = NSApplication.shared
+        app.unhideWithoutActivation()
+        let windows = app.windows.filter { $0.identifier?.rawValue.hasPrefix(Self.mainWindowID) == true }
+        // While the app is hidden, its open window is not visible either.
+        if isMainWindowOpen, let window = windows.first(where: { $0.isVisible || $0.isMiniaturized }) ?? windows.first {
+            window.deminiaturize(nil)
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: Self.mainWindowID)
+        }
+        app.activate(ignoringOtherApps: true)
     }
 }
 
@@ -302,7 +319,7 @@ private struct SnipVaneMainView: View {
                                     Image(systemName: "trash")
                                 }
                                 .buttonStyle(.borderless)
-                                .help("Delete snippet")
+                                .help("Move snippet to Trash")
                                 .accessibilityLabel("Delete snippet \(entry.trigger)")
                             }
                             .padding(.vertical, 2)
@@ -357,8 +374,11 @@ private struct SnipVaneMainView: View {
                                 .buttonStyle(.borderedProminent)
                                 Button("Reveal in Finder") {
                                     if let url = model.markdownStore?.folderURL {
-                                        try? model.markdownStore?.ensureFolderExists()
-                                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                                        if FileManager.default.fileExists(atPath: url.path) {
+                                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                                        } else {
+                                            model.statusMessage = "\(url.path) does not exist."
+                                        }
                                     }
                                 }
                                 .buttonStyle(.bordered)
@@ -373,10 +393,10 @@ private struct SnipVaneMainView: View {
 
                     GroupBox("macOS System Integration & Privacy") {
                         VStack(alignment: .leading, spacing: 10) {
-                            Toggle("Launch SnipVane at Login", isOn: $launchAtLoginEnabled)
-                                .onChange(of: launchAtLoginEnabled) { _, enabled in
-                                    updateLaunchAtLogin(enabled)
-                                }
+                            Toggle("Launch SnipVane at Login", isOn: Binding(
+                                get: { launchAtLoginEnabled },
+                                set: { updateLaunchAtLogin($0) }
+                            ))
 
                             Divider()
 
@@ -526,18 +546,21 @@ private struct SnipVaneMainView: View {
     }
 
     private func updateLaunchAtLogin(_ enabled: Bool) {
+        let loginItem = SMAppService.mainApp
         do {
             if enabled {
-                try SMAppService.mainApp.register()
-                model.statusMessage = "Enabled Launch at Login."
+                try loginItem.register()
+                model.statusMessage = loginItem.status == .requiresApproval
+                    ? "To launch SnipVane at login, allow it in System Settings → General → Login Items."
+                    : "Enabled Launch at Login."
             } else {
-                try SMAppService.mainApp.unregister()
+                try loginItem.unregister()
                 model.statusMessage = "Disabled Launch at Login."
             }
         } catch {
-            launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
             model.statusMessage = "Launch at Login requires running SnipVane from Applications: \(error.localizedDescription)"
         }
+        launchAtLoginEnabled = loginItem.status == .enabled
     }
 }
 
@@ -610,27 +633,9 @@ private struct LiveTestPadTextView: NSViewRepresentable {
     }
 }
 
-private final class TestPadNSTextView: NSTextView {
+final class TestPadNSTextView: NSTextView {
     var engine: CompactKeyboardEngine?
-
-    override func mouseDown(with event: NSEvent) {
-        super.mouseDown(with: event)
-        syncEngineWithTextBeforeCaret()
-    }
-
-    override func doCommand(by selector: Selector) {
-        super.doCommand(by: selector)
-        if selector == #selector(moveLeft(_:))
-            || selector == #selector(moveRight(_:))
-            || selector == #selector(moveUp(_:))
-            || selector == #selector(moveDown(_:))
-            || selector == #selector(moveToBeginningOfLine(_:))
-            || selector == #selector(moveToEndOfLine(_:))
-            || selector == #selector(cancelOperation(_:))
-        {
-            syncEngineWithTextBeforeCaret()
-        }
-    }
+    var clipboardText: () -> String? = { NSPasteboard.general.textForMacros }
 
     override func insertNewline(_ sender: Any?) {
         if handleSingleCharacter("\n") {
@@ -647,14 +652,18 @@ private final class TestPadNSTextView: NSTextView {
     }
 
     override func deleteBackward(_ sender: Any?) {
-        let sel = selectedRange()
-        if !hasMarkedText(), sel.length == 0, let engine, let undo = engine.processBackspace() {
-            applyReplacement(
-                priorCharacterDeleteCount: undo.fullInsertedCount,
-                insertText: undo.restoreText,
-                cursorBackCharacters: 0
-            )
-            return
+        if !hasMarkedText(), selectedRange().length == 0, let engine {
+            // The caret can have been moved in many ways, and undo only fits the place where the expansion was typed.
+            syncEngineWithTextBeforeCaret()
+            if let undo = engine.processBackspace(), textAfterCaret.hasPrefix(undo.textAfterCaret) {
+                applyReplacement(
+                    priorCharacterDeleteCount: undo.fullInsertedCount - undo.textAfterCaret.count,
+                    textAfterCaret: undo.textAfterCaret,
+                    insertText: undo.restoreText,
+                    cursorBackCharacters: 0
+                )
+                return
+            }
         }
         super.deleteBackward(sender)
     }
@@ -684,6 +693,10 @@ private final class TestPadNSTextView: NSTextView {
         super.insertText(string, replacementRange: replacementRange)
     }
 
+    private var textAfterCaret: String {
+        (string as NSString).substring(from: selectedRange().location)
+    }
+
     private func syncEngineWithTextBeforeCaret() {
         guard let engine else { return }
         let current = self.string
@@ -698,9 +711,7 @@ private final class TestPadNSTextView: NSTextView {
     private func handleSingleCharacter(_ ch: Character) -> Bool {
         guard let engine else { return false }
         syncEngineWithTextBeforeCaret()
-        let clipboard = NSPasteboard.general.string(forType: .string)
-        let context = AppleMacroContext.current(clipboardText: clipboard)
-        guard let action = try? engine.processCharacter(ch, context: context) else {
+        guard let action = try? engine.processCharacter(ch, context: .current(), clipboard: clipboardText) else {
             return false
         }
         let priorDelete = max(0, action.deleteCharacters - 1)
@@ -714,6 +725,7 @@ private final class TestPadNSTextView: NSTextView {
 
     private func applyReplacement(
         priorCharacterDeleteCount: Int,
+        textAfterCaret: String = "",
         insertText: String,
         cursorBackCharacters: Int
     ) {
@@ -727,7 +739,8 @@ private final class TestPadNSTextView: NSTextView {
         for _ in 0..<priorCharacterDeleteCount where startIdx > current.startIndex {
             startIdx = current.index(before: startIdx)
         }
-        let targetNSRange = NSRange(startIdx..<caretIdx, in: current)
+        var targetNSRange = NSRange(startIdx..<caretIdx, in: current)
+        targetNSRange.length += textAfterCaret.utf16.count
         guard shouldChangeText(in: targetNSRange, replacementString: insertText) else {
             return
         }

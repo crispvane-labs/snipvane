@@ -1,54 +1,75 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds the native macOS SwiftUI SnipVane.app bundle (with bundled text-expander-desktop helper,
-# AppIcon.icns, PrivacyInfo.xcprivacy, and root legal/governance docs), ad-hoc signs it (or uses
-# SIGN_IDENTITY when provided), and packages a compressed UDZO drag-and-drop macOS .dmg installer.
+# Builds the native macOS SwiftUI SnipVane.app (with AppIcon.icns made from the app's own icon set,
+# PrivacyInfo.xcprivacy, and the root legal and governance documents), signs it with the hardened runtime,
+# and packages a compressed UDZO drag-and-drop macOS .dmg installer. By default the app is a universal
+# binary for Apple silicon and Intel Macs.
 #
 # Usage:
 #   ./apps/apple/scripts/package_macos_dmg.sh [OUTPUT_DMG_PATH]
 #
 # Optional environment variables:
-#   APP_VERSION      (default: 0.1.0)
-#   SIGN_IDENTITY    (default: "-" for local ad-hoc signing; set to Developer ID for notarization)
-#   CARGO_OFFLINE    (default: "0"; set to "1" to pass --offline to cargo)
+#   APP_VERSION      (default: MARKETING_VERSION of SnipVane.xcodeproj)
+#   BUILD_NUMBER     (default: CURRENT_PROJECT_VERSION of SnipVane.xcodeproj)
+#   ARCHS            (default: "arm64 x86_64")
+#   SIGN_IDENTITY    (default: "-" for local ad-hoc signing; set to a "Developer ID Application" identity to distribute)
+#   NOTARY_PROFILE   (optional: a notarytool keychain profile; with a Developer ID the DMG is then notarized and stapled)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APPLE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${APPLE_DIR}/../.." && pwd)"
+PBXPROJ="${APPLE_DIR}/SnipVane.xcodeproj/project.pbxproj"
 
-APP_VERSION="${APP_VERSION:-0.1.0}"
+project_setting() {
+  sed -n "s/^[[:space:]]*$1 = \([^;]*\);/\1/p" "${PBXPROJ}" | head -1
+}
+
+APP_VERSION="${APP_VERSION:-$(project_setting MARKETING_VERSION)}"
+BUILD_NUMBER="${BUILD_NUMBER:-$(project_setting CURRENT_PROJECT_VERSION)}"
+if [[ -z "${APP_VERSION}" || -z "${BUILD_NUMBER}" ]]; then
+  echo "Set APP_VERSION and BUILD_NUMBER: they could not be read from ${PBXPROJ}" >&2
+  exit 1
+fi
+ARCHS="${ARCHS:-arm64 x86_64}"
+read -r -a ARCH_LIST <<< "${ARCHS}"
+if [[ ${#ARCH_LIST[@]} -gt 1 ]]; then
+  ARCH_LABEL="universal"
+else
+  ARCH_LABEL="${ARCH_LIST[0]}"
+fi
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
-ARCH="$(uname -m)"
-OUT_DMG="${1:-${REPO_ROOT}/dist/SnipVane-${APP_VERSION}-macOS-${ARCH}.dmg}"
+OUT_DMG="${1:-${REPO_ROOT}/dist/SnipVane-${APP_VERSION}-macOS-${ARCH_LABEL}.dmg}"
 
-TMP_ROOT="$(mktemp -d /tmp/snipvane-dmg-build.XXXXXX)"
+TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/snipvane-dmg-build.XXXXXX")"
 trap 'rm -rf "${TMP_ROOT}"' EXIT
 
 SWIFT_SCRATCH="${TMP_ROOT}/swift-release"
-RUST_TARGET="${TMP_ROOT}/rust-release"
 STAGE="${TMP_ROOT}/stage"
 APP="${STAGE}/SnipVane.app"
 
-echo "1/4 Building release SnipVane macOS SwiftUI binary..."
-swift build --disable-sandbox -c release \
-  --package-path "${APPLE_DIR}" \
-  --scratch-path "${SWIFT_SCRATCH}" \
-  --product SnipVane
+echo "1/3 Building release SnipVane ${APP_VERSION} (${BUILD_NUMBER}) for ${ARCHS}..."
+SWIFT_ARGS=(build --disable-sandbox -c release --package-path "${APPLE_DIR}" --scratch-path "${SWIFT_SCRATCH}")
+for arch in "${ARCH_LIST[@]}"; do
+  SWIFT_ARGS+=(--arch "${arch}")
+done
+swift "${SWIFT_ARGS[@]}" --product SnipVane
+BIN_DIR="$(swift "${SWIFT_ARGS[@]}" --show-bin-path)"
 
-echo "2/4 Building release text-expander-desktop Rust helper..."
-CARGO_ARGS=(build --release -p text-expander-desktop)
-if [[ "${CARGO_OFFLINE:-0}" == "1" ]]; then
-  CARGO_ARGS+=(--offline)
-fi
-(cd "${REPO_ROOT}" && CARGO_TARGET_DIR="${RUST_TARGET}" cargo "${CARGO_ARGS[@]}")
-
-echo "3/4 Assembling and signing SnipVane.app..."
-mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources/Legal" "${APP}/Contents/Helpers"
-cp "${SWIFT_SCRATCH}/release/SnipVane" "${APP}/Contents/MacOS/SnipVane"
+echo "2/3 Assembling and signing SnipVane.app..."
+mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources/Legal"
+cp "${BIN_DIR}/SnipVane" "${APP}/Contents/MacOS/SnipVane"
 chmod +x "${APP}/Contents/MacOS/SnipVane"
-cp "${RUST_TARGET}/release/text-expander-desktop" "${APP}/Contents/Helpers/text-expander-desktop"
-chmod +x "${APP}/Contents/Helpers/text-expander-desktop"
+for arch in "${ARCH_LIST[@]}"; do
+  lipo "${APP}/Contents/MacOS/SnipVane" -verify_arch "${arch}"
+done
+# The debug symbols name the folders the app was built in. They go into a .dSYM beside the DMG, which
+# symbolicates crash reports, and are taken out of the app.
+DSYM="${OUT_DMG%.dmg}.dSYM"
+mkdir -p "$(dirname "${OUT_DMG}")"
+rm -rf "${DSYM}"
+dsymutil "${APP}/Contents/MacOS/SnipVane" -o "${DSYM}"
+strip -S -x "${APP}/Contents/MacOS/SnipVane"
 cp "${APPLE_DIR}/Sources/TextExpanderAppleCore/Resources/PrivacyInfo.xcprivacy" \
   "${APP}/Contents/Resources/PrivacyInfo.xcprivacy"
 
@@ -58,22 +79,14 @@ for doc in LICENSE PRIVACY.md SECURITY.md TRADEMARK_NOTICE.md THIRD_PARTY_NOTICE
   fi
 done
 
-ICON_SRC="${REPO_ROOT}/apps/browser-extension/icons/icon-128.png"
-ICON_OUT="${APP}/Contents/Resources/AppIcon.icns"
-python3 - "${ICON_SRC}" "${ICON_OUT}" <<'PY'
-import pathlib, struct, subprocess, sys, tempfile
-src, out_path = sys.argv[1], pathlib.Path(sys.argv[2])
-chunks = []
-with tempfile.TemporaryDirectory() as td:
-    for tag, sz in [(b"icp4",16),(b"icp5",32),(b"icp6",64),(b"ic07",128),(b"ic08",256),(b"ic09",512),(b"ic10",1024)]:
-        p = pathlib.Path(td) / f"{sz}.png"
-        subprocess.run(["sips","-s","format","png","-z",str(sz),str(sz),src,"--out",str(p)],
-                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        data = p.read_bytes()
-        chunks.append(tag + struct.pack(">I", len(data) + 8) + data)
-body = b"".join(chunks)
-out_path.write_bytes(b"icns" + struct.pack(">I", len(body) + 8) + body)
-PY
+# The icon is made from the app's own icon set, which has every size up to 1024 px.
+ICONSET="${TMP_ROOT}/AppIcon.iconset"
+mkdir -p "${ICONSET}"
+for png in "${APPLE_DIR}/Assets.xcassets/AppIcon.appiconset/"icon_*.png; do
+  name="$(basename "${png}")"
+  cp "${png}" "${ICONSET}/${name/_2x.png/@2x.png}"
+done
+iconutil -c icns "${ICONSET}" -o "${APP}/Contents/Resources/AppIcon.icns"
 
 cat > "${APP}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -99,7 +112,7 @@ cat > "${APP}/Contents/Info.plist" <<EOF
   <key>CFBundleShortVersionString</key>
   <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>${BUILD_NUMBER}</string>
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>
   <key>LSApplicationCategoryType</key>
@@ -117,11 +130,23 @@ cat > "${APP}/Contents/Info.plist" <<EOF
 EOF
 
 ln -s /Applications "${STAGE}/Applications"
-codesign --force --deep --sign "${SIGN_IDENTITY}" "${APP}"
-codesign --verify --deep --strict "${APP}"
+# The hardened runtime is required for notarization and stops other code from being loaded into the app.
+CODESIGN_ARGS=(--force --options runtime --sign "${SIGN_IDENTITY}")
+if [[ "${SIGN_IDENTITY}" != "-" ]]; then
+  CODESIGN_ARGS+=(--timestamp)
+fi
+codesign "${CODESIGN_ARGS[@]}" "${APP}"
+codesign --verify --strict --verbose=2 "${APP}"
 
-echo "4/4 Creating and verifying DMG at ${OUT_DMG}..."
+echo "3/3 Creating and verifying DMG at ${OUT_DMG}..."
 mkdir -p "$(dirname "${OUT_DMG}")"
 hdiutil create -volname "SnipVane" -srcfolder "${STAGE}" -ov -format UDZO "${OUT_DMG}"
+if [[ "${SIGN_IDENTITY}" != "-" ]]; then
+  codesign --force --timestamp --sign "${SIGN_IDENTITY}" "${OUT_DMG}"
+  if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    xcrun notarytool submit "${OUT_DMG}" --keychain-profile "${NOTARY_PROFILE}" --wait
+    xcrun stapler staple "${OUT_DMG}"
+  fi
+fi
 hdiutil verify "${OUT_DMG}"
 shasum -a 256 "${OUT_DMG}"

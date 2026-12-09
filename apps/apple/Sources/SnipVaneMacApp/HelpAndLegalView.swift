@@ -76,7 +76,7 @@ public struct HelpAndLegalView: View {
                         Text("4. Choose a custom Markdown folder anytime via Change Folder… (persisted securely with macOS Security-Scoped Bookmarks).")
 #else
                         Text("3. For typing expansion across all macOS apps, click Enable Global Expansion… and toggle SnipVane on under System Settings → Privacy & Security → Accessibility.")
-                        Text("4. Press Backspace immediately after any expansion to undo it and restore your original trigger.")
+                        Text("4. Press Backspace immediately after an expansion to undo it and restore your original trigger. If Return or Tab completed the trigger, this only works in apps that let SnipVane check the text before the cursor.")
 #endif
                     }
                     .font(.callout)
@@ -238,7 +238,7 @@ public struct HelpAndLegalView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("SnipVane")
                         .font(.title2.bold())
-                    Text("Version \(appVersionString) • macOS Native (Universal)")
+                    Text("Version \(appVersionString) • macOS Native (\(architectureDescription))")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Text("Copyright © 2026 Crispvane Labs Contributors • MIT OR Apache-2.0")
@@ -306,6 +306,14 @@ public struct HelpAndLegalView: View {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return "\(short) (\(build))"
+    }
+
+    private var architectureDescription: String {
+        switch Bundle.main.executableArchitectures?.map(\.intValue) {
+        case [NSBundleExecutableArchitectureARM64]: "Apple silicon"
+        case [NSBundleExecutableArchitectureX86_64]: "Intel"
+        default: "Universal"
+        }
     }
 
     private func bundledDocumentBox(title: String, filename: String, fallback: String) -> some View {

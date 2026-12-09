@@ -33,36 +33,69 @@ public struct AppleMacroContext: Sendable, Equatable {
 public struct AppleExpansionAction: Sendable, Equatable {
     public let snippetID: UUID
     public let trigger: String
+    /// Characters to delete, counting the key that completed the trigger. A host that swallows that key
+    /// deletes one fewer.
     public let deleteCharacters: Int
     public let insertText: String
     public let cursorBackCharacters: Int
+    /// The delimiter that completed the trigger, if there was one. `insertText` ends with it.
+    public let trailingDelimiter: Character?
 }
 
 public struct AppleUndoAction: Sendable, Equatable {
+    /// Characters left to delete when the Backspace itself has already removed one.
     public let deleteCharacters: Int
+    /// Characters to delete when the host swallowed the Backspace.
     public let fullInsertedCount: Int
     public let restoreText: String
+    /// Inserted text to the right of a caret placed with `$|`. The host moves the caret past it before deleting.
+    public let textAfterCaret: String
 
-    public init(deleteCharacters: Int, fullInsertedCount: Int? = nil, restoreText: String) {
+    public init(
+        deleteCharacters: Int,
+        fullInsertedCount: Int? = nil,
+        restoreText: String,
+        textAfterCaret: String = ""
+    ) {
         self.deleteCharacters = deleteCharacters
         self.fullInsertedCount = fullInsertedCount ?? (deleteCharacters + 1)
         self.restoreText = restoreText
+        self.textAfterCaret = textAfterCaret
     }
 }
 
-public enum CompactEngineError: Error, Sendable, Equatable {
+public enum CompactEngineError: Error, Sendable, Equatable, LocalizedError {
     case macroRecursionLimit(trigger: String, maxDepth: Int)
+    /// Nested snippets refer to each other so often that the result would be unusably large.
+    case expansionTooLarge
+
+    public var errorDescription: String? {
+        switch self {
+        case let .macroRecursionLimit(trigger, maxDepth):
+            "\(trigger) is part of a loop, or of snippets nested more than \(maxDepth) levels deep."
+        case .expansionTooLarge:
+            "The snippets it contains would produce too much text."
+        }
+    }
 }
 
 /// Low-RAM (< 30 MB Jetsam safe) offline trigger engine operating on read-only `TXPX` entries.
 public final class CompactKeyboardEngine: @unchecked Sendable {
     public static let maxBufferCharacters = 64
     public static let maxMacroDepth = 5
+    /// Limits for one expansion. Depth alone does not stop snippets that nest each other many times per
+    /// level, and this code runs inside the system-wide key event tap.
+    static let maxNestedReferences = 1_000
+    static let maxExpandedBytes = 4 * 1_024 * 1_024
+    /// How much text has to agree for two places to count as the same. Apps report up to 64 UTF-16 units, which can
+    /// be fewer characters than the buffer holds.
+    private static let comparedCharacters = 32
     public static let defaultDelimiters = " \t\n\r.,;:!?()[]{}\"'/"
     private static let cursorToken = "$|"
 
     private let lock = NSLock()
     private var entries: [CompactIndexEntry] = []
+    private var candidates: [Candidate] = []
     private var replacementByTrigger: [String: String] = [:]
     private var buffer: [Character] = []
     private var paused = false
@@ -70,7 +103,7 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
     private var activeAppID: String?
     private var undoOnBackspace = true
     private var delimiterChars = defaultDelimiters
-    private var lastUndo: (insertedCount: Int, originalTyped: String)?
+    private var lastUndo: UndoRecord?
 
     public init(entries: [CompactIndexEntry] = []) {
         loadEntries(entries)
@@ -86,6 +119,7 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
                     }
                     return lhs.trigger < rhs.trigger
                 }
+            candidates = entries.map(Candidate.init)
             rebuildLookupTableLocked()
         }
     }
@@ -137,16 +171,51 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
         lock.withLock { clearVolatileStateLocked() }
     }
 
+    /// Makes the next Backspace an ordinary one. Call this when the text after the caret changes.
+    public func discardUndo() {
+        lock.withLock { lastUndo = nil }
+    }
+
+    /// The end of the text that the engine believes is before the caret.
+    public var contextBeforeCursor: String {
+        lock.withLock { String(buffer.suffix(Self.comparedCharacters)) }
+    }
+
     /// Synchronizes the volatile rolling buffer with the actual text immediately preceding the caret
     /// (used by `NSTextView` and macOS Accessibility `AXUIElement` inspection so clicking, arrow-keying,
     /// or editing mid-word never falsely tricks `.delimiter` or `.wordBoundary` into thinking the caret
     /// is at the start of a line).
-    public func syncContextBeforeCursor(_ precedingText: String) {
+    ///
+    /// `olderContexts` are values that `contextBeforeCursor` had a moment ago. An app that shows one of them has not
+    /// handled the latest keys yet, so the engine's own, newer text is kept.
+    public func syncContextBeforeCursor(_ precedingText: String, olderContexts: [String] = []) {
         lock.withLock {
             let normalized = precedingText.replacingOccurrences(of: "\r\n", with: "\n")
                 .replacingOccurrences(of: "\r", with: "\n")
-            let suffix = normalized.suffix(Self.maxBufferCharacters)
-            buffer = Array(suffix)
+            let actual = Array(normalized.suffix(Self.maxBufferCharacters))
+            func isAt(_ context: some BidirectionalCollection<Character>) -> Bool {
+                context.isEmpty ? actual.isEmpty : actual.suffix(context.count).elementsEqual(context)
+            }
+            if !isAt(buffer.suffix(Self.comparedCharacters)) {
+                if olderContexts.contains(where: { isAt($0) }) {
+                    return
+                }
+                // Undo only fits the place where the expansion was typed. If other text now precedes the caret, the
+                // user has moved it or edited the text, and Backspace must go back to deleting one character.
+                lastUndo = nil
+            }
+            buffer = actual
+        }
+    }
+
+    /// Adds text that reached the app all at once, without looking for triggers in it.
+    public func appendWithoutExpanding(_ text: String) {
+        lock.withLock {
+            guard !paused, !secureField else { return }
+            lastUndo = nil
+            for character in text {
+                _ = appendToBufferLocked(character)
+            }
         }
     }
 
@@ -158,7 +227,16 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
         }
     }
 
-    public func processCharacter(_ ch: Character, context: AppleMacroContext) throws -> AppleExpansionAction? {
+    /// Feeds one typed character to the engine and returns the edit to make if it completes a trigger.
+    ///
+    /// `context` is only evaluated when a trigger matches, and `clipboard` (used in place of
+    /// `context.clipboardText`) only when that snippet contains `{{clipboard}}`. This runs for every key press on
+    /// the system, so ordinary typing must not read the clipboard.
+    public func processCharacter(
+        _ ch: Character,
+        context: @autoclosure () -> AppleMacroContext,
+        clipboard: (() -> String?)? = nil
+    ) throws -> AppleExpansionAction? {
         try lock.withLock {
             if paused || secureField {
                 clearVolatileStateLocked()
@@ -168,77 +246,52 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
                 rebuildLookupTableLocked()
             }
 
-            let normalizedChar: Character = (ch == "\r") ? "\n" : ch
             lastUndo = nil
-            buffer.append(normalizedChar)
-            if buffer.count > Self.maxBufferCharacters {
-                buffer.removeFirst(buffer.count - Self.maxBufferCharacters)
-            }
-
-            let hay = String(buffer)
-            let isDelim = delimiterChars.contains(normalizedChar)
-
-            var matched: (entry: CompactIndexEntry, matchedRaw: String, trailingDelim: Character?)?
-            for entry in entries {
-                if isAppExcludedLocked(entry) {
-                    continue
-                }
-                switch entry.boundary {
-                case .immediate:
-                    if let (_, raw) = matchSuffix(hay, trigger: entry.trigger, mode: entry.caseMode) {
-                        matched = (entry, raw, nil)
-                    }
-                case .delimiter:
-                    if let (prefix, raw) = matchSuffix(hay, trigger: entry.trigger, mode: entry.caseMode),
-                       isPrecededByWhitespaceOrStart(prefix) {
-                        matched = (entry, raw, nil)
-                    }
-                    case .wordBoundary:
-                    guard isDelim, hay.count > 1 else { break }
-                    let withoutDelim = String(hay.dropLast())
-                    if let (prefix, raw) = matchSuffix(withoutDelim, trigger: entry.trigger, mode: entry.caseMode),
-                       isPrecededByBoundary(prefix, delimiters: delimiterChars) {
-                        matched = (entry, raw, normalizedChar)
-                    }
-                }
-                if matched != nil {
-                    break
-                }
-            }
-
-            guard let match = matched else {
+            let joinedPreviousCharacter = appendToBufferLocked((ch == "\r" || ch == "\r\n") ? "\n" : ch)
+            guard let match = bestMatchLocked() else {
                 return nil
             }
 
-            let evaluated = try evaluateMacros(
-                match.entry.replacement,
-                context: context,
-                byTrigger: replacementByTrigger
+            var expansion = applyCaseMode(
+                try evaluateMacros(
+                    match.entry.replacement,
+                    context: context(),
+                    clipboard: clipboard,
+                    byTrigger: replacementByTrigger
+                ),
+                typedTrigger: match.typedTrigger,
+                mode: match.entry.caseMode
             )
-            var insertText = applyCaseMode(evaluated.text, typedTrigger: match.matchedRaw, mode: match.entry.caseMode)
-            var originalTyped = match.matchedRaw
-            if let delim = match.trailingDelim {
-                insertText.append(delim)
+            var originalTyped = match.typedTrigger
+            if let delim = match.trailingDelimiter {
+                expansion.appendAtEnd(delim)
                 originalTyped.append(delim)
             }
+            let insertText = expansion.text
 
             // Seed buffer with the characters now immediately preceding the cursor (rather than leaving
             // buffer empty), so typing another trigger right after an expansion without a space/newline
             // knows it is mid-word instead of falsely matching `.delimiter` as start-of-line.
-            let prefixBeforeMatch = String(hay.dropLast(match.trailingDelim == nil ? match.matchedRaw.count : (match.matchedRaw.count + 1)))
-            let insertedBeforeCursor = String(insertText.dropLast(min(evaluated.cursorBackCharacters, insertText.count)))
-            let combinedContext = (prefixBeforeMatch + insertedBeforeCursor).suffix(Self.maxBufferCharacters)
-            buffer = Array(combinedContext)
-            if undoOnBackspace && evaluated.cursorBackCharacters == 0 {
-                lastUndo = (insertText.count, originalTyped)
+            let contextBeforeTrigger = String(buffer.dropLast(originalTyped.count))
+            buffer = Array((contextBeforeTrigger + expansion.beforeCursor).suffix(Self.maxBufferCharacters))
+            if undoOnBackspace {
+                lastUndo = UndoRecord(
+                    insertedCount: insertText.count,
+                    textAfterCaret: expansion.afterCursor ?? "",
+                    originalTyped: originalTyped,
+                    contextBeforeTrigger: contextBeforeTrigger
+                )
             }
 
             return AppleExpansionAction(
                 snippetID: match.entry.id,
                 trigger: match.entry.trigger,
-                deleteCharacters: originalTyped.count,
+                // A key that joined the previous character (an accent) is not a character of its own, so
+                // everything the trigger covers was already in the field.
+                deleteCharacters: originalTyped.count + (joinedPreviousCharacter ? 1 : 0),
                 insertText: insertText,
-                cursorBackCharacters: evaluated.cursorBackCharacters
+                cursorBackCharacters: expansion.cursorBackCharacters,
+                trailingDelimiter: match.trailingDelimiter
             )
         }
     }
@@ -251,11 +304,12 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
             }
             if let undo = lastUndo {
                 lastUndo = nil
-                buffer = Array(undo.originalTyped.suffix(Self.maxBufferCharacters))
+                buffer = Array((undo.contextBeforeTrigger + undo.originalTyped).suffix(Self.maxBufferCharacters))
                 return AppleUndoAction(
                     deleteCharacters: max(0, undo.insertedCount - 1),
                     fullInsertedCount: undo.insertedCount,
-                    restoreText: undo.originalTyped
+                    restoreText: undo.originalTyped,
+                    textAfterCaret: undo.textAfterCaret
                 )
             }
             if !buffer.isEmpty {
@@ -265,24 +319,29 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
         }
     }
 
-    public func expandByTrigger(_ trigger: String, context: AppleMacroContext) throws -> (text: String, cursorBackCharacters: Int)? {
+    public func expandByTrigger(
+        _ trigger: String,
+        context: @autoclosure () -> AppleMacroContext,
+        clipboard: (() -> String?)? = nil
+    ) throws -> (text: String, cursorBackCharacters: Int)? {
         try lock.withLock {
             guard !trigger.isEmpty, !secureField else { return nil }
             if replacementByTrigger.isEmpty && !entries.isEmpty {
                 rebuildLookupTableLocked()
             }
-            guard let found = entries.first(where: { entry in
-                guard !isAppExcludedLocked(entry) else { return false }
-                switch entry.caseMode {
-                case .exact:
-                    return entry.trigger == trigger
-                case .caseInsensitive, .propagateCase:
-                    return entry.trigger.lowercased() == trigger.lowercased()
-                }
-            }) else {
+            let available = entries.filter { !isAppExcludedLocked($0) }
+            let found = available.first { $0.trigger == trigger }
+                ?? available.first { $0.caseMode != .exact && $0.trigger.lowercased() == trigger.lowercased() }
+            guard let found else {
                 return nil
             }
-            return try evaluateMacros(found.replacement, context: context, byTrigger: replacementByTrigger)
+            let expansion = try evaluateMacros(
+                found.replacement,
+                context: context(),
+                clipboard: clipboard,
+                byTrigger: replacementByTrigger
+            )
+            return (expansion.text, expansion.cursorBackCharacters)
         }
     }
 
@@ -303,101 +362,159 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
         return entry.appExclusions.contains { $0.caseInsensitiveCompare(active) == .orderedSame }
     }
 
-    private func isPrecededByWhitespaceOrStart(_ prefix: String) -> Bool {
-        guard let prev = prefix.last else { return true }
-        return prev.isWhitespace
-    }
-
-    private func isPrecededByBoundary(_ prefix: String, delimiters: String) -> Bool {
-        guard let prev = prefix.last else { return true }
-        return prev.isWhitespace || delimiters.contains(prev)
-    }
-
-    private func matchSuffix(
-        _ haystack: String,
-        trigger: String,
-        mode: AppleCaseMode
-    ) -> (prefix: String, matchedRaw: String)? {
-        guard haystack.count >= trigger.count else { return nil }
-        let suffixChars = haystack.suffix(trigger.count)
-        let candidate = String(suffixChars)
-        let matched: Bool = switch mode {
-        case .exact:
-            candidate == trigger
-        case .caseInsensitive, .propagateCase:
-            candidate.lowercased() == trigger.lowercased()
+    /// Adds a typed character and reports whether it became part of the previous one, as an accent does.
+    private func appendToBufferLocked(_ ch: Character) -> Bool {
+        if let last = buffer.last {
+            let joined = String(last) + String(ch)
+            if joined.count == 1 {
+                buffer[buffer.count - 1] = Character(joined)
+                return true
+            }
         }
-        guard matched else { return nil }
-        let prefix = String(haystack.dropLast(trigger.count))
-        return (prefix, candidate)
+        buffer.append(ch)
+        if buffer.count > Self.maxBufferCharacters {
+            buffer.removeFirst(buffer.count - Self.maxBufferCharacters)
+        }
+        return false
     }
 
-    private func applyCaseMode(_ replacement: String, typedTrigger: String, mode: AppleCaseMode) -> String {
-        guard mode == .propagateCase else { return replacement }
+    /// Finds the snippet completed by the last key. The longest trigger wins. Between triggers of the same length,
+    /// the one spelled exactly as typed beats one that only matches when case is ignored.
+    private func bestMatchLocked() -> Match? {
+        guard let typed = buffer.last else { return nil }
+        let isDelimiter = delimiterChars.contains(typed)
+        let typedKey = Candidate.lookupKey(typed)
+        let keyBeforeDelimiter = isDelimiter && buffer.count > 1 ? Candidate.lookupKey(buffer[buffer.count - 2]) : nil
+
+        var best: Match?
+        for candidate in candidates {
+            if let best, candidate.length < best.typedTrigger.count {
+                break
+            }
+            let needsDelimiter = candidate.entry.boundary == .wordBoundary
+            guard candidate.lastCharacterKey == (needsDelimiter ? keyBeforeDelimiter : typedKey) else { continue }
+            let end = needsDelimiter ? buffer.count - 1 : buffer.count
+            let start = end - candidate.length
+            guard start >= 0, !isAppExcludedLocked(candidate.entry) else { continue }
+
+            let typedTrigger = String(buffer[start..<end])
+            let isExact = typedTrigger == candidate.entry.trigger
+            guard isExact || (candidate.entry.caseMode != .exact && typedTrigger.lowercased() == candidate.lowercasedTrigger),
+                  isBoundarySatisfied(candidate.entry.boundary, previous: start > 0 ? buffer[start - 1] : nil)
+            else { continue }
+
+            if isExact || best == nil {
+                best = Match(
+                    entry: candidate.entry,
+                    typedTrigger: typedTrigger,
+                    trailingDelimiter: needsDelimiter ? typed : nil
+                )
+            }
+            if isExact {
+                break
+            }
+        }
+        return best
+    }
+
+    /// Checks the character before the trigger. `nil` means the trigger starts the field.
+    private func isBoundarySatisfied(_ boundary: AppleTriggerBoundary, previous: Character?) -> Bool {
+        guard let previous else { return true }
+        return switch boundary {
+        case .immediate: true
+        case .delimiter: previous.isWhitespace
+        case .wordBoundary: previous.isWhitespace || delimiterChars.contains(previous)
+        }
+    }
+
+    /// Case changes can alter the length of the text (`ß` becomes `SS`), so each side of the caret is changed
+    /// on its own and the caret offset is worked out afterwards.
+    private func applyCaseMode(_ expansion: Expansion, typedTrigger: String, mode: AppleCaseMode) -> Expansion {
+        guard mode == .propagateCase else { return expansion }
         let letters = typedTrigger.filter(\.isLetter)
-        guard !letters.isEmpty else { return replacement }
+        guard let first = letters.first else { return expansion }
+        var result = expansion
         if letters.count > 1 && letters.allSatisfy(\.isUppercase) {
-            return replacement.uppercased()
+            result.beforeCursor = expansion.beforeCursor.uppercased()
+            result.afterCursor = expansion.afterCursor?.uppercased()
+        } else if first.isUppercase {
+            if expansion.beforeCursor.isEmpty {
+                result.afterCursor = expansion.afterCursor.map(capitalizingFirstCharacter)
+            } else {
+                result.beforeCursor = capitalizingFirstCharacter(expansion.beforeCursor)
+            }
         }
-        if let first = letters.first, first.isUppercase, let repFirst = replacement.first {
-            return String(repFirst).uppercased() + replacement.dropFirst()
-        }
-        return replacement
+        return result
+    }
+
+    private func capitalizingFirstCharacter(_ text: String) -> String {
+        guard let first = text.first else { return text }
+        return String(first).uppercased() + text.dropFirst()
     }
 
     private func evaluateMacros(
         _ template: String,
         context: AppleMacroContext,
+        clipboard: (() -> String?)?,
         byTrigger: [String: String]
-    ) throws -> (text: String, cursorBackCharacters: Int) {
+    ) throws -> Expansion {
         var stack: [String] = []
-        let rendered = try expandRecursive(
+        var rendering = Rendering()
+        var clipboardText: String?
+        try expandRecursive(
             template,
             context: context,
+            clipboard: {
+                if clipboardText == nil {
+                    clipboardText = (clipboard.map { $0() } ?? context.clipboardText) ?? ""
+                }
+                return clipboardText ?? ""
+            },
             byTrigger: byTrigger,
-            depth: 0,
-            stack: &stack
+            stack: &stack,
+            into: &rendering
         )
-        guard let tokenRange = rendered.range(of: Self.cursorToken) else {
-            return (rendered, 0)
+        guard let offset = rendering.cursorOffset else {
+            return Expansion(beforeCursor: rendering.text, afterCursor: nil)
         }
-        let prefix = String(rendered[..<tokenRange.lowerBound])
-        let suffixRaw = String(rendered[tokenRange.upperBound...])
-        let cleanedSuffix = suffixRaw.replacingOccurrences(of: Self.cursorToken, with: "")
-        return (prefix + cleanedSuffix, cleanedSuffix.count)
+        let cursor = rendering.text.utf8.index(rendering.text.startIndex, offsetBy: offset)
+        return Expansion(
+            beforeCursor: String(rendering.text[..<cursor]),
+            afterCursor: String(rendering.text[cursor...])
+        )
     }
 
     private func expandRecursive(
         _ input: String,
         context: AppleMacroContext,
+        clipboard: () -> String,
         byTrigger: [String: String],
-        depth: Int,
-        stack: inout [String]
-    ) throws -> String {
-        var out = ""
+        stack: inout [String],
+        into rendering: inout Rendering
+    ) throws {
         var cursor = input.startIndex
 
         while cursor < input.endIndex {
             guard let openRange = input[cursor...].range(of: "{{") else {
-                out.append(contentsOf: input[cursor...])
+                try rendering.appendTemplateText(input[cursor...])
                 break
             }
-            out.append(contentsOf: input[cursor..<openRange.lowerBound])
+            try rendering.appendTemplateText(input[cursor..<openRange.lowerBound])
             let afterOpen = openRange.upperBound
             guard let closeRange = input[afterOpen...].range(of: "}}") else {
-                out.append(contentsOf: input[openRange.lowerBound...])
+                try rendering.appendTemplateText(input[openRange.lowerBound...])
                 break
             }
             let token = input[afterOpen..<closeRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
             if token == "date" {
-                out.append(context.dateString)
+                try rendering.appendValue(context.dateString)
             } else if token == "time" {
-                out.append(context.timeString)
+                try rendering.appendValue(context.timeString)
             } else if token == "clipboard" {
-                out.append(context.clipboardText ?? "")
+                try rendering.appendValue(clipboard())
             } else if token.hasPrefix("snippet:") {
                 let nested = token.dropFirst("snippet:".count).trimmingCharacters(in: .whitespacesAndNewlines)
-                if depth >= Self.maxMacroDepth || stack.contains(nested) {
+                if stack.count >= Self.maxMacroDepth || stack.contains(nested) {
                     throw CompactEngineError.macroRecursionLimit(trigger: nested, maxDepth: Self.maxMacroDepth)
                 }
                 let resolvedTemplate: String? = byTrigger[nested] ?? entries.first(where: { entry in
@@ -405,25 +522,113 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
                     return entry.trigger.lowercased() == nested.lowercased()
                 })?.replacement
                 if let nestedTemplate = resolvedTemplate {
+                    try rendering.countNestedReference()
                     stack.append(nested)
-                    let nestedRendered = try expandRecursive(
+                    try expandRecursive(
                         nestedTemplate,
                         context: context,
+                        clipboard: clipboard,
                         byTrigger: byTrigger,
-                        depth: depth + 1,
-                        stack: &stack
+                        stack: &stack,
+                        into: &rendering
                     )
                     stack.removeLast()
-                    out.append(nestedRendered)
                 } else {
-                    out.append(contentsOf: input[openRange.lowerBound..<closeRange.upperBound])
+                    try rendering.appendTemplateText(input[openRange.lowerBound..<closeRange.upperBound])
                 }
             } else {
-                out.append(contentsOf: input[openRange.lowerBound..<closeRange.upperBound])
+                try rendering.appendTemplateText(input[openRange.lowerBound..<closeRange.upperBound])
             }
             cursor = closeRange.upperBound
         }
+    }
 
-        return out
+    /// An entry with the values matching needs, worked out once when snippets are loaded.
+    private struct Candidate {
+        let entry: CompactIndexEntry
+        let length: Int
+        let lowercasedTrigger: String
+        let lastCharacterKey: String
+
+        init(_ entry: CompactIndexEntry) {
+            self.entry = entry
+            length = entry.trigger.count
+            lowercasedTrigger = entry.trigger.lowercased()
+            lastCharacterKey = entry.trigger.last.map(Self.lookupKey) ?? ""
+        }
+
+        /// Equal for characters that differ only in case, so most snippets are ruled out by one comparison.
+        static func lookupKey(_ character: Character) -> String {
+            String(character).folding(options: .caseInsensitive, locale: nil)
+        }
+    }
+
+    private struct Match {
+        let entry: CompactIndexEntry
+        let typedTrigger: String
+        let trailingDelimiter: Character?
+    }
+
+    private struct UndoRecord {
+        let insertedCount: Int
+        let textAfterCaret: String
+        let originalTyped: String
+        let contextBeforeTrigger: String
+    }
+
+    /// Replacement text split at the caret.
+    private struct Expansion {
+        var beforeCursor: String
+        /// `nil` when the template has no `$|`, which leaves the caret at the end.
+        var afterCursor: String?
+
+        var text: String { beforeCursor + (afterCursor ?? "") }
+        var cursorBackCharacters: Int { afterCursor?.count ?? 0 }
+
+        /// Adds the delimiter the user typed. It belongs after the whole replacement, so it ends up to the
+        /// right of a caret placed with `$|`.
+        mutating func appendAtEnd(_ character: Character) {
+            if afterCursor == nil {
+                beforeCursor.append(character)
+            } else {
+                afterCursor?.append(character)
+            }
+        }
+    }
+
+    /// Output collected while macros are expanded.
+    private struct Rendering {
+        private(set) var text = ""
+        /// UTF-8 offset in `text` of the first `$|`.
+        private(set) var cursorOffset: Int?
+        private var nestedReferences = 0
+
+        /// Appends text written in a snippet, where `$|` marks the caret.
+        mutating func appendTemplateText(_ template: Substring) throws {
+            var rest = template
+            while let token = rest.range(of: CompactKeyboardEngine.cursorToken) {
+                try appendValue(String(rest[..<token.lowerBound]))
+                if cursorOffset == nil {
+                    cursorOffset = text.utf8.count
+                }
+                rest = rest[token.upperBound...]
+            }
+            try appendValue(String(rest))
+        }
+
+        /// Appends a macro's value. It can be anything the user copied, so it is never searched for `$|`.
+        mutating func appendValue(_ value: String) throws {
+            guard text.utf8.count + value.utf8.count <= CompactKeyboardEngine.maxExpandedBytes else {
+                throw CompactEngineError.expansionTooLarge
+            }
+            text.append(value)
+        }
+
+        mutating func countNestedReference() throws {
+            nestedReferences += 1
+            guard nestedReferences <= CompactKeyboardEngine.maxNestedReferences else {
+                throw CompactEngineError.expansionTooLarge
+            }
+        }
     }
 }
