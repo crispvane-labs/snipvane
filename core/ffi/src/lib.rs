@@ -3,8 +3,8 @@ pub mod c_abi;
 use std::sync::{Arc, Mutex};
 
 use text_expander_engine::{
-    CaseMode, EngineError, HlcTimestamp, MacroContext, PlatformKind, Snippet, TriggerBoundary,
-    TriggerEngine, UserPreferences,
+    AccountSyncMeta, CaseMode, EngineError, HlcTimestamp, MacroContext, PlatformKind, Snippet,
+    TriggerBoundary, TriggerEngine, UserPreferences,
 };
 use text_expander_storage::{CompactIndex, SqliteVaultStore, StorageError, VaultStore};
 use text_expander_sync::{GoogleDriveSyncEngine, HttpDriveTransport, SyncError};
@@ -210,12 +210,37 @@ struct CoreState {
 }
 
 impl CoreState {
+    fn new(store: SqliteVaultStore, device_id: String) -> Result<Self, FfiError> {
+        let mut state = Self {
+            store,
+            engine: TriggerEngine::new(UserPreferences::default()),
+            hlc: HlcTimestamp::new(0, 0, device_id.clone()),
+            device_id,
+        };
+        state.reload_engine()?;
+        Ok(state)
+    }
+
     fn reload_engine(&mut self) -> Result<(), FfiError> {
-        let snippets = self.store.list_snippets(false)?;
+        let mut snippets = self.store.list_snippets(true)?;
         let prefs = self.store.get_preferences()?;
+        for snippet in &snippets {
+            self.continue_clock_after(&snippet.updated_at);
+        }
+        self.continue_clock_after(&prefs.updated_at);
+
+        snippets.retain(|snippet| !snippet.deleted);
         self.engine.set_preferences(prefs);
         self.engine.load_snippets(snippets);
         Ok(())
+    }
+
+    /// Makes the next change newer than `change`, which may come from a device whose clock is ahead. Otherwise an
+    /// edit could count as older than the version it changes, and the next sync would undo it.
+    fn continue_clock_after(&mut self, change: &HlcTimestamp) {
+        if (change.wall_ms, change.counter) > (self.hlc.wall_ms, self.hlc.counter) {
+            self.hlc = HlcTimestamp::new(change.wall_ms, change.counter, self.device_id.clone());
+        }
     }
 }
 
@@ -231,34 +256,16 @@ impl TextExpanderCore {
     #[uniffi::constructor]
     pub fn open_vault(db_path: String, device_id: String) -> Result<Arc<Self>, FfiError> {
         let store = SqliteVaultStore::open(&db_path)?;
-        let prefs = store.get_preferences()?;
-        let snippets = store.list_snippets(false)?;
-        let mut engine = TriggerEngine::new(prefs);
-        engine.load_snippets(snippets);
-
         Ok(Arc::new(Self {
-            state: Mutex::new(CoreState {
-                store,
-                engine,
-                hlc: HlcTimestamp::new(0, 0, device_id.clone()),
-                device_id,
-            }),
+            state: Mutex::new(CoreState::new(store, device_id)?),
         }))
     }
 
     #[uniffi::constructor]
     pub fn open_in_memory(device_id: String) -> Result<Arc<Self>, FfiError> {
         let store = SqliteVaultStore::open_in_memory()?;
-        let prefs = store.get_preferences()?;
-        let engine = TriggerEngine::new(prefs);
-
         Ok(Arc::new(Self {
-            state: Mutex::new(CoreState {
-                store,
-                engine,
-                hlc: HlcTimestamp::new(0, 0, device_id.clone()),
-                device_id,
-            }),
+            state: Mutex::new(CoreState::new(store, device_id)?),
         }))
     }
 
@@ -352,6 +359,11 @@ impl TextExpanderCore {
             sync_interval_minutes: prefs.sync_interval_minutes,
             updated_at: guard.hlc.clone(),
         };
+        // Preferences are uploaded together with the account details, so there have to be some.
+        if guard.store.get_account_meta()?.is_none() {
+            let account = AccountSyncMeta::new_local(&guard.device_id, &guard.device_id);
+            guard.store.set_account_meta(&account, false)?;
+        }
         guard.store.set_preferences(&model, true)?;
         guard.reload_engine()?;
         Ok(())
@@ -381,9 +393,6 @@ impl TextExpanderCore {
         time_str: String,
         clipboard_text: Option<String>,
     ) -> Result<Option<FfiExpansion>, FfiError> {
-        let Some(scalar) = ch.chars().next() else {
-            return Ok(None);
-        };
         let mut guard = self.state.lock().map_err(|_| FfiError::LockPoisoned)?;
         let ctx = MacroContext {
             date_str,
@@ -391,7 +400,7 @@ impl TextExpanderCore {
             clipboard_text,
             max_depth: text_expander_engine::MAX_MACRO_DEPTH,
         };
-        let action = guard.engine.process_char(scalar, now_ms, &ctx)?;
+        let action = guard.engine.process_key(&ch, now_ms, &ctx)?;
         Ok(action.map(|a| FfiExpansion {
             snippet_id: a.snippet_id.to_string(),
             trigger: a.trigger,
@@ -501,9 +510,18 @@ impl TextExpanderCore {
         let deleted_cloud_files = {
             let mut sync_engine =
                 GoogleDriveSyncEngine::new(&mut guard.store, HttpDriveTransport::new(), device_id);
-            sync_engine.delete_account_and_cloud_data(&access_token, &token_to_revoke)?
+            sync_engine.delete_account_and_cloud_data(&access_token, &token_to_revoke)
         };
+        // Even if this failed, the local data may be gone, and deleted snippets must not be inserted any more.
         guard.reload_engine()?;
-        Ok(u64::try_from(deleted_cloud_files).unwrap_or(u64::MAX))
+        Ok(u64::try_from(deleted_cloud_files?).unwrap_or(u64::MAX))
+    }
+
+    /// Deletes everything stored on this device. Data synced to Google Drive stays there.
+    pub fn wipe_local_data(&self) -> Result<(), FfiError> {
+        let mut guard = self.state.lock().map_err(|_| FfiError::LockPoisoned)?;
+        guard.store.wipe_all_local_data()?;
+        guard.engine.reset_context();
+        guard.reload_engine()
     }
 }

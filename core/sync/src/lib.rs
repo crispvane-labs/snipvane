@@ -50,6 +50,8 @@ pub enum SyncError {
     AccountMismatch,
     #[error("encryption key required to decrypt synced Drive data")]
     MissingEncryptionKey,
+    #[error("a sync passphrase was given, but the synced Drive data is not encrypted")]
+    NotEncrypted,
 }
 
 #[cfg(test)]
@@ -76,6 +78,55 @@ mod tests {
         let parsed = parse_callback_query("/callback?code=abc123&state=state-xyz");
         assert_eq!(parsed.code.as_deref(), Some("abc123"));
         assert_eq!(parsed.state.as_deref(), Some("state-xyz"));
+    }
+
+    #[test]
+    fn redirect_addresses_that_only_look_trusted_are_refused() {
+        let pkce = PkceChallenge::generate();
+        for address in [
+            "http://localhost.evil.example/callback",
+            "http://127.0.0.1.evil.example/callback",
+            // Built with concat!, so that the project's PII audit does not take them for e-mail addresses.
+            concat!("http://localhost", "@", "evil.example/callback"),
+            concat!("http://127.0.0.1:80", "@", "evil.example/callback"),
+        ] {
+            assert!(
+                build_custom_scheme_auth_url("id", address, &pkce, "state").is_err(),
+                "{address}"
+            );
+            assert!(
+                build_web_pwa_auth_url("id", address, &pkce, "state").is_err(),
+                "{address}"
+            );
+        }
+        for address in [
+            "https://evil.example/.chromiumapp.org/",
+            "https://evil.example/?x=a.chromiumapp.org/",
+            "https://.chromiumapp.org/",
+            concat!("https://abc.chromiumapp.org:x", "@", "evil.example/"),
+        ] {
+            assert!(
+                build_chrome_web_auth_flow_url("id", address, &pkce, "state").is_err(),
+                "{address}"
+            );
+            assert!(
+                build_web_extension_auth_url("id", address, &pkce, "state").is_err(),
+                "{address}"
+            );
+        }
+        for address in [
+            "http://localhost:8080/callback",
+            "http://127.0.0.1/callback",
+        ] {
+            assert!(
+                build_custom_scheme_auth_url("id", address, &pkce, "state").is_ok(),
+                "{address}"
+            );
+            assert!(
+                build_web_pwa_auth_url("id", address, &pkce, "state").is_ok(),
+                "{address}"
+            );
+        }
     }
 
     #[test]

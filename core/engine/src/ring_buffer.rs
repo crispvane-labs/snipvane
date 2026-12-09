@@ -1,3 +1,4 @@
+use unicode_segmentation::UnicodeSegmentation;
 use zeroize::Zeroize;
 
 /// Bounded, volatile in-memory keystroke ring buffer.
@@ -44,9 +45,11 @@ impl VolatileKeystrokeBuffer {
         self.trim_to_max_chars();
     }
 
-    /// Removes the most recent Unicode scalar value on Backspace.
+    /// Removes the most recent grapheme cluster, which is what Backspace deletes in a text field.
     pub fn backspace(&mut self) {
-        self.buf.pop();
+        if let Some((start, _)) = self.buf.grapheme_indices(true).next_back() {
+            self.buf.truncate(start);
+        }
     }
 
     /// Zeroizes and clears all buffered keystrokes.
@@ -54,6 +57,15 @@ impl VolatileKeystrokeBuffer {
         self.buf.zeroize();
         self.buf.clear();
         self.last_input_ms = None;
+    }
+
+    /// Replaces the buffer with `text` (trimmed to `max_chars`) so post-expansion
+    /// matching knows the caret is mid-phrase rather than at start-of-line.
+    pub fn seed_from_str(&mut self, text: &str, now_ms: u64) {
+        self.clear();
+        self.buf.push_str(text);
+        self.last_input_ms = Some(now_ms);
+        self.trim_to_max_chars();
     }
 
     pub fn as_str(&self) -> &str {

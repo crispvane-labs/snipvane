@@ -94,7 +94,7 @@ def check_gradle_and_build_scripts(errors: list[str]) -> None:
 
     gradle_txt = app_gradle.read_text(encoding="utf-8")
     required_snippets = [
-        "compileSdk = 36",
+        "compileSdk = 37",
         "targetSdk = 36",
         "minSdk = 26",
         '"arm64-v8a"',

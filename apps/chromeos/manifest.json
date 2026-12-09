@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SnipVane for ChromeOS",
   "version": "0.1.0",
-  "description": "ChromeOS input-method text expander with password-field protection and optional end-to-end encrypted Google Drive sync.",
+  "description": "ChromeOS input method that expands your text snippets as you type, and leaves password and PIN fields alone.",
   "incognito": "split",
   "permissions": [
     "input",

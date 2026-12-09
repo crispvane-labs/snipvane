@@ -595,7 +595,7 @@ mod tests {
                     HostEventOutcome::Expanded {
                         trigger: ";sig".to_string(),
                         used_clipboard: true,
-                        cursor_back_graphemes: 16,
+                        cursor_back_graphemes: 17,
                     }
                 );
             }
@@ -634,7 +634,7 @@ mod tests {
                 )
             })
             .count();
-        assert_eq!(left_downs, 16);
+        assert_eq!(left_downs, 17);
         assert_eq!(host.sink().pasteboard_text(), Some("USER_CLIP"));
 
         // Secure input and Keychain Access blocklist suppress expansion completely.

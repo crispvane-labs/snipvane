@@ -73,6 +73,30 @@ export function createChromeOsImeDriver({
   let secureField = false;
   let paused = false;
 
+  /**
+   * Moves the caret back over the text after `$|`. The keys are sent once the key event has been answered, because
+   * ChromeOS only inserts committed text when the key event is done, and would otherwise move the caret first.
+   */
+  function moveCaretBack(graphemes) {
+    const count = Number(graphemes) || 0;
+    if (count <= 0 || typeof imeApi.sendKeyEvents !== "function") {
+      return;
+    }
+    const contextID = activeContextId;
+    const arrow = { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 };
+    const keyData = [];
+    for (let i = 0; i < count; i += 1) {
+      keyData.push({ type: "keydown", ...arrow }, { type: "keyup", ...arrow });
+    }
+    setTimeout(() => {
+      try {
+        Promise.resolve(imeApi.sendKeyEvents({ contextID, keyData })).catch(() => {});
+      } catch {
+        // Then the caret stays after the snippet.
+      }
+    }, 0);
+  }
+
   function notifyState() {
     if (typeof onStateChange === "function") {
       onStateChange({ activeEngineId, activeContextId, secureField, paused });
@@ -186,12 +210,19 @@ export function createChromeOsImeDriver({
 
       const nowMs = nowFn();
       const dtCtx = typeof dateTimeFn === "function" ? dateTimeFn(nowMs) : {};
-      const action = engine.processChar(ch, {
-        nowMs,
-        dateStr: dtCtx?.dateStr,
-        timeStr: dtCtx?.timeStr,
-        clipboardText: null,
-      });
+      let action;
+      try {
+        action = engine.processChar(ch, {
+          nowMs,
+          dateStr: dtCtx?.dateStr,
+          timeStr: dtCtx?.timeStr,
+          clipboardText: null,
+        });
+      } catch {
+        // A snippet that cannot be expanded, such as one that includes itself: the key is typed as it is.
+        engine.resetContext();
+        return finish(false);
+      }
 
       if (!action) {
         return finish(false);
@@ -216,7 +247,9 @@ export function createChromeOsImeDriver({
         text: action.insert_text,
       });
 
-      return finish(true);
+      const handled = finish(true);
+      moveCaretBack(action.cursor_back_graphemes);
+      return handled;
     },
   };
 }
@@ -268,6 +301,15 @@ export function createMockChromeImeApi() {
     },
     keyEventHandled(requestId, response) {
       handledRequests.set(requestId, response);
+    },
+    sendKeyEvents({ contextID, keyData }) {
+      calls.push({ op: "sendKeyEvents", contextID, keyData });
+      for (const key of keyData) {
+        if (key.type === "keydown" && key.key === "ArrowLeft" && cursorUtf16 > 0) {
+          const before = Array.from(new Intl.Segmenter().segment(buffer.slice(0, cursorUtf16)), (part) => part.segment);
+          cursorUtf16 -= before.at(-1).length;
+        }
+      }
     },
   };
 }

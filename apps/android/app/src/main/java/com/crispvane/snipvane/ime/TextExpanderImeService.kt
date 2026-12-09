@@ -15,7 +15,6 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.crispvane.snipvane.core.AndroidFormFactor
-import com.crispvane.snipvane.core.ExpansionResult
 import com.crispvane.snipvane.core.FallbackLocalEngineBridge
 import com.crispvane.snipvane.platform.FormFactorDetector
 import com.crispvane.snipvane.platform.HostProfile
@@ -27,6 +26,7 @@ import com.crispvane.snipvane.platform.HostProfile
  */
 class TextExpanderImeService : InputMethodService() {
     private val engine = FallbackLocalEngineBridge()
+    private val expansionKeys = ExpansionKeys(engine)
     private var hostProfile: HostProfile? = null
     private var stripContainer: LinearLayout? = null
 
@@ -115,54 +115,25 @@ class TextExpanderImeService : InputMethodService() {
         }
 
         if (keyCode == KeyEvent.KEYCODE_DEL) {
-            val undo = engine.processBackspace()
-            if (undo != null) {
-                val ic = currentInputConnection
-                if (ic != null) {
-                    ic.beginBatchEdit()
-                    ic.deleteSurroundingTextInCodePoints(undo.deleteGraphemes, 0)
-                    ic.commitText(undo.restoreText, 1)
-                    ic.endBatchEdit()
-                    return true
-                }
+            if (expansionKeys.onBackspace(currentInputConnection)) {
+                return true
             }
             return super.onKeyDown(keyCode, event)
         }
 
         val unicode = event?.unicodeChar ?: 0
         if (unicode > 0 && event != null && !event.isSystem) {
-            val ch = unicode.toChar()
-            val expansion = engine.processChar(
-                ch = ch,
-                nowMs = System.currentTimeMillis(),
-                clipboardText = readSafeClipboard(),
+            val consumed = expansionKeys.onKey(
+                currentInputConnection,
+                unicode,
+                System.currentTimeMillis(),
+                ::readSafeClipboard,
             )
-            if (expansion != null) {
-                applyExpansion(expansion)
+            if (consumed) {
                 return true
             }
         }
         return super.onKeyDown(keyCode, event)
-    }
-
-    private fun applyExpansion(result: ExpansionResult) {
-        val ic = currentInputConnection ?: return
-        ic.beginBatchEdit()
-        try {
-            if (result.deleteGraphemes > 0) {
-                ic.deleteSurroundingTextInCodePoints(result.deleteGraphemes, 0)
-            }
-            ic.commitText(result.insertText, 1)
-            if (result.cursorBackGraphemes > 0) {
-                val beforeCursor = ic.getTextBeforeCursor(result.insertText.length, 0)
-                if (!beforeCursor.isNullOrEmpty()) {
-                    val targetPos = (beforeCursor.length - result.cursorBackGraphemes).coerceAtLeast(0)
-                    ic.setSelection(targetPos, targetPos)
-                }
-            }
-        } finally {
-            ic.endBatchEdit()
-        }
     }
 
     private fun refreshSnippetStrip() {
@@ -182,9 +153,7 @@ class TextExpanderImeService : InputMethodService() {
                     setTextColor(Color.WHITE)
                 }
                 setOnClickListener {
-                    engine.expandByTrigger(s.trigger, readSafeClipboard())?.let { result ->
-                        applyExpansion(result)
-                    }
+                    expansionKeys.onStripTap(currentInputConnection, s.trigger, ::readSafeClipboard)
                 }
             }
             val lp = LinearLayout.LayoutParams(
@@ -197,6 +166,7 @@ class TextExpanderImeService : InputMethodService() {
         }
     }
 
+    /** Called only when a snippet that uses `{{clipboard}}` is expanded. */
     private fun readSafeClipboard(): String? {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
         val clip = cm.primaryClip ?: return null

@@ -27,7 +27,7 @@ wasm-pack build core/wasm --target web --out-dir ../../apps/browser-extension/wa
 python3 apps/browser-extension/scripts/package_cws_zip.py --dry-run
 
 # Run extension unit tests (requires Node >= 20)
-node --test apps/browser-extension/tests/extension.test.mjs
+node --test apps/browser-extension/tests/*.test.mjs
 ```
 
 ## Clean Rollback

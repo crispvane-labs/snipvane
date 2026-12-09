@@ -107,6 +107,11 @@ export function normalizeSnippet(raw, fallbackDeviceId = "ext-device", fallbackN
   };
 }
 
+/** Imported files can contain anything. */
+function isSnippet(raw) {
+  return Boolean(raw) && typeof raw === "object" && Boolean(raw.trigger || raw.deleted);
+}
+
 export function createDefaultPreferences(hlc = { wall_ms: 0, counter: 0, device_id: "default" }) {
   return {
     default_boundary: "WordBoundary",
@@ -181,15 +186,26 @@ export function createExtensionVaultStore(api) {
     });
   }
 
+  // A change reads the stored value and writes the changed one back. Without taking turns, one of two changes made at the
+  // same time would be lost.
+  let lastChange = Promise.resolve();
+  function takeTurns(change) {
+    const result = lastChange.then(change);
+    lastChange = result.catch(() => {});
+    return result;
+  }
+
   return {
-    async getOrCreateDeviceId() {
-      const res = await local.get(KEY_DEVICE_ID);
-      if (typeof res?.[KEY_DEVICE_ID] === "string" && res[KEY_DEVICE_ID].length >= 8) {
-        return res[KEY_DEVICE_ID];
-      }
-      const created = generateUuid();
-      await local.set({ [KEY_DEVICE_ID]: created });
-      return created;
+    getOrCreateDeviceId() {
+      return takeTurns(async () => {
+        const res = await local.get(KEY_DEVICE_ID);
+        if (typeof res?.[KEY_DEVICE_ID] === "string" && res[KEY_DEVICE_ID].length >= 8) {
+          return res[KEY_DEVICE_ID];
+        }
+        const created = generateUuid();
+        await local.set({ [KEY_DEVICE_ID]: created });
+        return created;
+      });
     },
 
     async isPaused() {
@@ -239,53 +255,57 @@ export function createExtensionVaultStore(api) {
 
     async upsertSnippet(rawSnippet, { recordOutbox = true, nowMs = Date.now() } = {}) {
       const deviceId = await this.getOrCreateDeviceId();
-      const normalized = normalizeSnippet(rawSnippet, deviceId, nowMs);
-      const res = await local.get([KEY_SNIPPETS, KEY_OUTBOX_IDS]);
-      const map = new Map();
-      for (const item of Array.isArray(res?.[KEY_SNIPPETS]) ? res[KEY_SNIPPETS] : []) {
-        map.set(item.id, item);
-      }
-      const existing = map.get(normalized.id);
-      if (existing && compareHlc(normalized.updated_at, existing.updated_at) < 0) {
-        return { snippet: deepClone(existing), changed: false };
-      }
-
-      map.set(normalized.id, normalized);
-      const updates = {};
-      if (recordOutbox) {
-        const ids = Array.isArray(res?.[KEY_OUTBOX_IDS]) ? [...res[KEY_OUTBOX_IDS]] : [];
-        if (!ids.includes(normalized.id)) {
-          ids.push(normalized.id);
+      return takeTurns(async () => {
+        const normalized = normalizeSnippet(rawSnippet, deviceId, nowMs);
+        const res = await local.get([KEY_SNIPPETS, KEY_OUTBOX_IDS]);
+        const map = new Map();
+        for (const item of Array.isArray(res?.[KEY_SNIPPETS]) ? res[KEY_SNIPPETS] : []) {
+          map.set(item.id, item);
         }
-        updates[KEY_OUTBOX_IDS] = ids;
-      }
-      await writeSnippetMap(map, updates);
-      return { snippet: deepClone(normalized), changed: true };
+        const existing = map.get(normalized.id);
+        if (existing && compareHlc(normalized.updated_at, existing.updated_at) < 0) {
+          return { snippet: deepClone(existing), changed: false };
+        }
+
+        map.set(normalized.id, normalized);
+        const updates = {};
+        if (recordOutbox) {
+          const ids = Array.isArray(res?.[KEY_OUTBOX_IDS]) ? [...res[KEY_OUTBOX_IDS]] : [];
+          if (!ids.includes(normalized.id)) {
+            ids.push(normalized.id);
+          }
+          updates[KEY_OUTBOX_IDS] = ids;
+        }
+        await writeSnippetMap(map, updates);
+        return { snippet: deepClone(normalized), changed: true };
+      });
     },
 
     async softDeleteSnippet(id, nowMs = Date.now()) {
-      const res = await local.get([KEY_SNIPPETS, KEY_OUTBOX_IDS]);
-      const map = new Map();
-      for (const item of Array.isArray(res?.[KEY_SNIPPETS]) ? res[KEY_SNIPPETS] : []) {
-        map.set(item.id, item);
-      }
-      const existing = map.get(id);
-      if (!existing) {
-        return null;
-      }
       const deviceId = await this.getOrCreateDeviceId();
-      const next = {
-        ...existing,
-        deleted: true,
-        updated_at: nextHlc(existing.updated_at, nowMs, deviceId),
-      };
-      map.set(id, next);
-      const ids = Array.isArray(res?.[KEY_OUTBOX_IDS]) ? [...res[KEY_OUTBOX_IDS]] : [];
-      if (!ids.includes(id)) {
-        ids.push(id);
-      }
-      await writeSnippetMap(map, { [KEY_OUTBOX_IDS]: ids });
-      return deepClone(next);
+      return takeTurns(async () => {
+        const res = await local.get([KEY_SNIPPETS, KEY_OUTBOX_IDS]);
+        const map = new Map();
+        for (const item of Array.isArray(res?.[KEY_SNIPPETS]) ? res[KEY_SNIPPETS] : []) {
+          map.set(item.id, item);
+        }
+        const existing = map.get(id);
+        if (!existing) {
+          return null;
+        }
+        const next = {
+          ...existing,
+          deleted: true,
+          updated_at: nextHlc(existing.updated_at, nowMs, deviceId),
+        };
+        map.set(id, next);
+        const ids = Array.isArray(res?.[KEY_OUTBOX_IDS]) ? [...res[KEY_OUTBOX_IDS]] : [];
+        if (!ids.includes(id)) {
+          ids.push(id);
+        }
+        await writeSnippetMap(map, { [KEY_OUTBOX_IDS]: ids });
+        return deepClone(next);
+      });
     },
 
     async listConflicts() {
@@ -334,12 +354,14 @@ export function createExtensionVaultStore(api) {
     },
 
     async savePreferences(prefs, { recordOutbox = true } = {}) {
-      const payload = { [KEY_PREFERENCES]: deepClone(prefs) };
-      if (recordOutbox) {
-        payload[KEY_PREFS_DIRTY] = true;
-      }
-      await local.set(payload);
-      return deepClone(prefs);
+      return takeTurns(async () => {
+        const payload = { [KEY_PREFERENCES]: deepClone(prefs) };
+        if (recordOutbox) {
+          payload[KEY_PREFS_DIRTY] = true;
+        }
+        await local.set(payload);
+        return deepClone(prefs);
+      });
     },
 
     async getSyncMeta() {
@@ -358,10 +380,12 @@ export function createExtensionVaultStore(api) {
     },
 
     async saveSyncMeta(patch) {
-      const current = await this.getSyncMeta();
-      const merged = { ...current, ...deepClone(patch) };
-      await local.set({ [KEY_SYNC_META]: merged });
-      return merged;
+      return takeTurns(async () => {
+        const current = await this.getSyncMeta();
+        const merged = { ...current, ...deepClone(patch) };
+        await local.set({ [KEY_SYNC_META]: merged });
+        return merged;
+      });
     },
 
     async getPendingOutbox() {
@@ -375,8 +399,30 @@ export function createExtensionVaultStore(api) {
       return { ids, snippets, prefsDirty: Boolean(res?.[KEY_PREFS_DIRTY]) };
     },
 
-    async clearOutbox() {
-      await local.set({ [KEY_OUTBOX_IDS]: [], [KEY_PREFS_DIRTY]: false });
+    /** Removes what was uploaded from the outbox, unless it has been changed again since. */
+    async markUploaded({ snippets, preferences }) {
+      return takeTurns(async () => {
+        const res = await local.get([KEY_SNIPPETS, KEY_OUTBOX_IDS, KEY_PREFERENCES, KEY_PREFS_DIRTY]);
+        const current = new Map((res?.[KEY_SNIPPETS] ?? []).map((s) => [s.id, s.updated_at]));
+        const uploaded = new Map(snippets.map((s) => [s.id, s.updated_at]));
+        const isUploaded = (id) =>
+          uploaded.has(id) && compareHlc(uploaded.get(id), current.get(id)) === 0;
+        const arePrefsUploaded =
+          preferences &&
+          compareHlc(preferences.updated_at, res?.[KEY_PREFERENCES]?.updated_at) === 0;
+        await local.set({
+          [KEY_OUTBOX_IDS]: (res?.[KEY_OUTBOX_IDS] ?? []).filter((id) => !isUploaded(id)),
+          [KEY_PREFS_DIRTY]: Boolean(res?.[KEY_PREFS_DIRTY]) && !arePrefsUploaded,
+        });
+      });
+    },
+
+    /** Takes over preferences from another device if they are newer. */
+    async mergePreferences(incoming) {
+      const current = await this.getPreferences();
+      if (incoming && compareHlc(incoming.updated_at, current.updated_at) > 0) {
+        await this.savePreferences({ ...current, ...incoming }, { recordOutbox: false });
+      }
     },
 
     async exportVaultJson() {
@@ -394,51 +440,62 @@ export function createExtensionVaultStore(api) {
       { recordOutbox = true, pendingIds = null } = {},
     ) {
       const deviceId = await this.getOrCreateDeviceId();
-      const res = await local.get([KEY_SNIPPETS, KEY_CONFLICTS, KEY_OUTBOX_IDS]);
-      const map = new Map();
-      for (const item of Array.isArray(res?.[KEY_SNIPPETS]) ? res[KEY_SNIPPETS] : []) {
-        map.set(item.id, item);
-      }
-      const conflicts = Array.isArray(res?.[KEY_CONFLICTS]) ? [...res[KEY_CONFLICTS]] : [];
-      const outboxIds = Array.isArray(res?.[KEY_OUTBOX_IDS]) ? [...res[KEY_OUTBOX_IDS]] : [];
+      return takeTurns(async () => {
+        const res = await local.get([KEY_SNIPPETS, KEY_CONFLICTS, KEY_OUTBOX_IDS]);
+        const map = new Map();
+        for (const item of Array.isArray(res?.[KEY_SNIPPETS]) ? res[KEY_SNIPPETS] : []) {
+          map.set(item.id, item);
+        }
+        const conflicts = Array.isArray(res?.[KEY_CONFLICTS]) ? [...res[KEY_CONFLICTS]] : [];
+        const outboxIds = Array.isArray(res?.[KEY_OUTBOX_IDS]) ? [...res[KEY_OUTBOX_IDS]] : [];
 
-      let mergedCount = 0;
-      const recordedConflicts = [];
+        let mergedCount = 0;
+        const recordedConflicts = [];
 
-      for (const raw of incomingList) {
-        const normalized = normalizeSnippet(raw, deviceId, nowMs);
-        const existing = map.get(normalized.id);
-        const { winner, changed, conflict } = resolveSnippetLww(existing, normalized, nowMs);
-        const isConcurrentCrossDeviceConflict =
-          conflict &&
-          existing &&
-          existing.updated_at?.device_id !== normalized.updated_at?.device_id &&
-          (pendingIds === null || pendingIds.has(normalized.id));
+        for (const raw of incomingList) {
+          if (!isSnippet(raw)) {
+            continue;
+          }
+          const normalized = normalizeSnippet(raw, deviceId, nowMs);
+          const existing = map.get(normalized.id);
+          if (recordOutbox && existing?.deleted && !normalized.deleted) {
+            // Somebody who imports a backup wants the snippets in it back, even those deleted since.
+            normalized.updated_at = nextHlc(existing.updated_at, nowMs, deviceId);
+          }
+          const { winner, changed, conflict } = resolveSnippetLww(existing, normalized, nowMs);
+          const isConcurrentCrossDeviceConflict =
+            conflict &&
+            existing &&
+            existing.updated_at?.device_id !== normalized.updated_at?.device_id &&
+            (pendingIds === null || pendingIds.has(normalized.id));
 
-        if (changed || !existing) {
-          map.set(winner.id, winner);
-          mergedCount += 1;
-          if (recordOutbox && !outboxIds.includes(winner.id)) {
-            outboxIds.push(winner.id);
+          if (changed || !existing) {
+            map.set(winner.id, winner);
+            mergedCount += 1;
+            if (recordOutbox && !outboxIds.includes(winner.id)) {
+              outboxIds.push(winner.id);
+            }
+          }
+          if (isConcurrentCrossDeviceConflict) {
+            conflicts.push(conflict);
+            recordedConflicts.push(conflict);
           }
         }
-        if (isConcurrentCrossDeviceConflict) {
-          conflicts.push(conflict);
-          recordedConflicts.push(conflict);
-        }
-      }
 
-      await writeSnippetMap(map, {
-        [KEY_CONFLICTS]: conflicts,
-        [KEY_OUTBOX_IDS]: outboxIds,
+        await writeSnippetMap(map, {
+          [KEY_CONFLICTS]: conflicts,
+          [KEY_OUTBOX_IDS]: outboxIds,
+        });
+
+        return { mergedCount, recordedConflicts };
       });
-
-      return { mergedCount, recordedConflicts };
     },
 
     async wipeAllLocalData() {
-      await local.remove(ALL_LOCAL_KEYS);
-      await session.remove(SESSION_KEY_AUTH);
+      return takeTurns(async () => {
+        await local.remove(ALL_LOCAL_KEYS);
+        await session.remove(SESSION_KEY_AUTH);
+      });
     },
   };
 }

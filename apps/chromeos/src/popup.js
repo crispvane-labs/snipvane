@@ -82,7 +82,13 @@ async function renderPopup() {
       copyBtn.className = "btn";
       copyBtn.textContent = "Copy";
       copyBtn.addEventListener("click", async () => {
-        const expanded = await sendRpc({ type: "expandByTrigger", trigger: s.trigger });
+        let expanded;
+        try {
+          expanded = await sendRpc({ type: "expandByTrigger", trigger: s.trigger });
+        } catch (err) {
+          showStatus(`This snippet cannot be expanded: ${err.message}`);
+          return;
+        }
         if (expanded?.text && navigator.clipboard?.writeText) {
           await navigator.clipboard.writeText(expanded.text);
           showStatus(`Copied expansion for ${s.trigger}`);

@@ -35,6 +35,27 @@ function createNoopImeApi() {
   };
 }
 
+/** The form in which a snippet is stored. A snippet needs a trigger. */
+function normalizeSnippet(incoming) {
+  if (!incoming.trigger || !String(incoming.trigger).trim()) {
+    throw new Error("Trigger cannot be empty");
+  }
+  return {
+    id: incoming.id || generateId(),
+    trigger: String(incoming.trigger),
+    replacement: String(incoming.replacement || ""),
+    boundary: incoming.boundary || "WordBoundary",
+    case_mode: incoming.case_mode || "Exact",
+    folder: String(incoming.folder || "ChromeOS"),
+    tags: Array.isArray(incoming.tags) ? incoming.tags : [],
+    app_exclusions: Array.isArray(incoming.app_exclusions) ? incoming.app_exclusions : [],
+    platform_exclusions: Array.isArray(incoming.platform_exclusions) ? incoming.platform_exclusions : [],
+    enabled: incoming.enabled !== false,
+    deleted: Boolean(incoming.deleted),
+    updated_at_ms: Date.now(),
+  };
+}
+
 /**
  * MV3 background controller for ChromeOS `chrome.input.ime` and popup/options management.
  */
@@ -168,28 +189,9 @@ export function createChromeOsBackgroundController({
     }
 
     if (type === "upsertSnippet") {
-      const incoming = message?.snippet || {};
-      if (!incoming.trigger || !String(incoming.trigger).trim()) {
-        throw new Error("Trigger cannot be empty");
-      }
+      const normalized = normalizeSnippet(message?.snippet || {});
+      const { id } = normalized;
       const snippets = await readSnippets();
-      const id = incoming.id || generateId();
-      const normalized = {
-        id,
-        trigger: String(incoming.trigger),
-        replacement: String(incoming.replacement || ""),
-        boundary: incoming.boundary || "WordBoundary",
-        case_mode: incoming.case_mode || "Exact",
-        folder: String(incoming.folder || "ChromeOS"),
-        tags: Array.isArray(incoming.tags) ? incoming.tags : [],
-        app_exclusions: Array.isArray(incoming.app_exclusions) ? incoming.app_exclusions : [],
-        platform_exclusions: Array.isArray(incoming.platform_exclusions)
-          ? incoming.platform_exclusions
-          : [],
-        enabled: incoming.enabled !== false,
-        deleted: Boolean(incoming.deleted),
-        updated_at_ms: Date.now(),
-      };
       const idx = snippets.findIndex((s) => s.id === id);
       if (idx >= 0) {
         snippets[idx] = normalized;
@@ -230,7 +232,10 @@ export function createChromeOsBackgroundController({
     }
 
     if (type === "importJson") {
-      const incoming = Array.isArray(message?.snippets) ? message.snippets : [];
+      if (!Array.isArray(message?.snippets)) {
+        throw new Error("The file does not contain a list of snippets");
+      }
+      const incoming = message.snippets.map((snippet) => normalizeSnippet(snippet || {}));
       await localStore.set({ [SNIPPETS_KEY]: incoming });
       engine.loadSnippets(incoming);
       return { imported: incoming.length };

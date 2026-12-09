@@ -48,11 +48,26 @@ impl KdfParams {
     }
 }
 
+/// Highest accepted Argon2id costs. The parameters come from `manifest.json`, which anyone with access to the Drive
+/// folder can change, and excessive values would exhaust the device's memory or never finish.
+const MAX_MEM_COST_KIB: u32 = 1024 * 1024;
+const MAX_TIME_COST: u32 = 64;
+const MAX_PARALLELISM: u32 = 16;
+
 /// Derives a 256-bit `SyncKey` from a user passphrase using Argon2id.
 pub fn derive_key_from_passphrase(passphrase: &str, kdf: &KdfParams) -> Result<SyncKey, SyncError> {
     if passphrase.is_empty() {
         return Err(SyncError::Crypto(
             "sync passphrase must not be empty".to_string(),
+        ));
+    }
+
+    if kdf.mem_cost_kib > MAX_MEM_COST_KIB
+        || kdf.time_cost > MAX_TIME_COST
+        || kdf.parallelism > MAX_PARALLELISM
+    {
+        return Err(SyncError::Crypto(
+            "the Argon2id costs in the sync manifest are unreasonably high".to_string(),
         ));
     }
 

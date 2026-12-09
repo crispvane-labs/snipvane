@@ -287,6 +287,47 @@ test("Extension engine respects WebExtension exclusions, hostname exclusions, ma
   assert.deepEqual(undo, { delete_graphemes: 22, restore_text: ";Hi " });
 });
 
+test("Delimiter expands only after whitespace/start and does not re-fire mid-phrase", () => {
+  const engine = createExtensionEngine({ platform: "WebExtension" });
+  engine.loadSnippets([
+    {
+      id: "d1",
+      trigger: "jj",
+      replacement: "Alex Citizen",
+      boundary: "Delimiter",
+      case_mode: "Exact",
+      enabled: true,
+      deleted: false,
+    },
+  ]);
+
+  engine.processChar("j");
+  const first = engine.processChar("j");
+  assert.ok(first);
+  assert.equal(first.insert_text, "Alex Citizen");
+
+  // Back-to-back without whitespace must not re-trigger.
+  engine.processChar("j");
+  assert.equal(engine.processChar("j"), null);
+
+  engine.resetContext();
+  for (const ch of "hello.jj") {
+    assert.equal(engine.processChar(ch), null);
+  }
+
+  engine.resetContext();
+  for (const ch of "https://jj") {
+    assert.equal(engine.processChar(ch), null);
+  }
+
+  engine.resetContext();
+  for (const ch of "Hi ") {
+    assert.equal(engine.processChar(ch), null);
+  }
+  engine.processChar("j");
+  assert.equal(engine.processChar("j")?.insert_text, "Alex Citizen");
+});
+
 test("Extension Drive sync refuses weak crypto without Wasm and handles 2-device sync + wipe", async () => {
   const kdf = createDefaultKdfParams();
   const weak = createCryptoProvider(null);

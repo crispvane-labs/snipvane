@@ -84,8 +84,8 @@ pub enum TriggerBoundary {
     /// and followed immediately by a configured delimiter character.
     #[default]
     WordBoundary,
-    /// Fires immediately when preceded by start-of-buffer or whitespace/punctuation,
-    /// without requiring a trailing delimiter.
+    /// Fires immediately when preceded by start-of-buffer or whitespace only
+    /// (not punctuation), without requiring a trailing delimiter.
     Delimiter,
 }
 

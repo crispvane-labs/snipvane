@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{de::DeserializeOwned, Serialize};
 use text_expander_engine::{ConflictRecord, Snippet};
@@ -17,6 +17,7 @@ const SYNC_KEY_START_PAGE_TOKEN: &str = "drive_start_page_token";
 const SYNC_KEY_EPOCH: &str = "drive_sync_epoch";
 const SYNC_KEY_DELTA_SEQ: &str = "drive_delta_counter";
 const SYNC_KEY_KDF_PARAMS: &str = "drive_kdf_params_json";
+const SYNC_KEY_MERGED_SNAPSHOT: &str = "drive_merged_snapshot_id";
 
 /// Coordinates client-side encrypted delta sync, conflict resolution, and snapshot compaction
 /// over Google Drive `spaces=appDataFolder`.
@@ -66,13 +67,19 @@ impl<S: VaultStore, T: DriveTransport> GoogleDriveSyncEngine<S, T> {
         let mut report = SyncReport::default();
         let sub_hash = hash_account_sub(account_sub);
 
+        // On a device's first sync, the token comes before the list of files, so that a file uploaded in between is
+        // seen by the next sync instead of by none.
+        let first_page_token = match self.store.get_sync_state(SYNC_KEY_START_PAGE_TOKEN)? {
+            Some(_) => None,
+            None => Some(self.transport.get_start_page_token(access_token)?),
+        };
         let all_files = self.transport.list_app_data_files(access_token)?;
         let manifest_meta = all_files
             .iter()
             .find(|f| f.name == MANIFEST_FILE_NAME)
             .cloned();
 
-        let (mut manifest, manifest_file_id, manifest_etag, is_bootstrap) = match manifest_meta {
+        let (mut manifest, manifest_location) = match manifest_meta {
             Some(meta) => {
                 let downloaded = self.transport.download_file(access_token, &meta.id)?;
                 let parsed: DriveManifest = serde_json::from_slice(&downloaded.bytes)?;
@@ -82,15 +89,18 @@ impl<S: VaultStore, T: DriveTransport> GoogleDriveSyncEngine<S, T> {
                 if parsed.e2ee_enabled && key.is_none() {
                     return Err(SyncError::MissingEncryptionKey);
                 }
+                if !parsed.e2ee_enabled && key.is_some() {
+                    return Err(SyncError::NotEncrypted);
+                }
                 let etag = if downloaded.etag.is_empty() {
                     meta.etag
                 } else {
                     downloaded.etag
                 };
-                (parsed, meta.id, etag, false)
+                (parsed, Some((meta.id, etag)))
             }
             None => {
-                let created_manifest = DriveManifest {
+                let new_manifest = DriveManifest {
                     schema_version: 1,
                     account_sub_hash: sub_hash,
                     active_snapshot_id: None,
@@ -99,14 +109,7 @@ impl<S: VaultStore, T: DriveTransport> GoogleDriveSyncEngine<S, T> {
                     kdf_params,
                     updated_at_ms: now_ms,
                 };
-                let bytes = serde_json::to_vec(&created_manifest)?;
-                let meta = self.transport.create_app_data_file(
-                    access_token,
-                    MANIFEST_FILE_NAME,
-                    "application/json",
-                    &bytes,
-                )?;
-                (created_manifest, meta.id, meta.etag, true)
+                (new_manifest, None)
             }
         };
 
@@ -121,18 +124,39 @@ impl<S: VaultStore, T: DriveTransport> GoogleDriveSyncEngine<S, T> {
             })
             .collect();
 
-        // 1. Pull remote snapshot / deltas unless this device just bootstrapped an empty Drive.
-        if !is_bootstrap {
-            self.pull_remote_changes(
-                access_token,
-                key,
-                &manifest,
-                &all_files,
-                &pending_ids,
-                now_ms,
-                &mut report,
-            )?;
-        }
+        // 1. Pull remote snapshot / deltas.
+        let is_up_to_date = self.pull_remote_changes(
+            access_token,
+            key,
+            &manifest,
+            &all_files,
+            first_page_token,
+            &pending_ids,
+            now_ms,
+            &mut report,
+        )?;
+
+        // A missing manifest is only replaced once the files that are there could be read. Another device may still
+        // know the key parameters they were encrypted with.
+        let (manifest_file_id, manifest_etag) = match manifest_location {
+            Some(location) => location,
+            None => {
+                let meta = self.transport.create_app_data_file(
+                    access_token,
+                    MANIFEST_FILE_NAME,
+                    "application/json",
+                    &serde_json::to_vec(&manifest)?,
+                )?;
+                (meta.id, meta.etag)
+            }
+        };
+
+        // Compaction may only remove deltas that are in the local vault. Others can arrive at any time.
+        let mut merged_delta_ids: Vec<String> = all_files
+            .iter()
+            .filter(|f| f.name.starts_with("delta_"))
+            .map(|f| f.id.clone())
+            .collect();
 
         // 2. Push queued local mutations as a single immutable delta batch (+ account_prefs.enc).
         if !pending_outbox.is_empty() {
@@ -173,37 +197,19 @@ impl<S: VaultStore, T: DriveTransport> GoogleDriveSyncEngine<S, T> {
                 account_prefs: latest_account_prefs,
             };
             let payload_bytes = encode_payload(&batch, key)?;
-            self.transport.create_app_data_file(
+            let delta_meta = self.transport.create_app_data_file(
                 access_token,
                 &delta_name,
                 "application/octet-stream",
                 &payload_bytes,
             )?;
+            merged_delta_ids.push(delta_meta.id);
             self.store.clear_outbox_through(max_seq)?;
             report.pushed_deltas += 1;
         }
 
-        // Refresh startPageToken if this was the initial bootstrap so we don't re-fetch our own upload.
-        if is_bootstrap
-            || self
-                .store
-                .get_sync_state(SYNC_KEY_START_PAGE_TOKEN)?
-                .is_none()
-        {
-            let token = self.transport.get_start_page_token(access_token)?;
-            self.store
-                .set_sync_state(SYNC_KEY_START_PAGE_TOKEN, &token)?;
-        }
-
         // 3. Compact deltas into a fresh encrypted snapshot once threshold is exceeded.
-        let latest_files = self.transport.list_app_data_files(access_token)?;
-        let delta_files: Vec<DriveFileMeta> = latest_files
-            .iter()
-            .filter(|f| f.name.starts_with("delta_"))
-            .cloned()
-            .collect();
-
-        if delta_files.len() > self.compaction_threshold {
+        if is_up_to_date && merged_delta_ids.len() > self.compaction_threshold {
             let new_epoch = manifest.sync_epoch + 1;
             let all_snippets = self.store.list_snippets(true)?;
             let account_prefs = self
@@ -246,8 +252,10 @@ impl<S: VaultStore, T: DriveTransport> GoogleDriveSyncEngine<S, T> {
                 &manifest_bytes,
             ) {
                 Ok(_) => {
-                    for old_delta in &delta_files {
-                        let _ = self.transport.delete_file(access_token, &old_delta.id);
+                    self.store
+                        .set_sync_state(SYNC_KEY_MERGED_SNAPSHOT, &snap_meta.id)?;
+                    for old_delta_id in &merged_delta_ids {
+                        let _ = self.transport.delete_file(access_token, old_delta_id);
                     }
                     if let Some(old_snap_id) = prev_snapshot_id {
                         let _ = self.transport.delete_file(access_token, &old_snap_id);
@@ -286,6 +294,9 @@ impl<S: VaultStore, T: DriveTransport> GoogleDriveSyncEngine<S, T> {
             if let Some(meta) = remote_files.iter().find(|f| f.name == MANIFEST_FILE_NAME) {
                 let downloaded = self.transport.download_file(access_token, &meta.id)?;
                 let manifest: DriveManifest = serde_json::from_slice(&downloaded.bytes)?;
+                if !manifest.e2ee_enabled {
+                    return Err(SyncError::NotEncrypted);
+                }
                 manifest.kdf_params
             } else {
                 None
@@ -314,6 +325,8 @@ impl<S: VaultStore, T: DriveTransport> GoogleDriveSyncEngine<S, T> {
 
     /// Deletes all files stored in Google Drive `appDataFolder`, revokes the OAuth token,
     /// and wipes all local snippets, preferences, tokens, and conflict records.
+    ///
+    /// If the files on Drive cannot be deleted, nothing local is touched, so the user can try again.
     pub fn delete_account_and_cloud_data(
         &mut self,
         access_token: &str,
@@ -324,11 +337,14 @@ impl<S: VaultStore, T: DriveTransport> GoogleDriveSyncEngine<S, T> {
         for file in files {
             self.transport.delete_file(access_token, &file.id)?;
         }
-        self.transport.revoke_oauth_token(token_to_revoke)?;
+        let revoked = self.transport.revoke_oauth_token(token_to_revoke);
         self.store.wipe_all_local_data()?;
+        revoked?;
         Ok(count)
     }
 
+    /// Merges what other devices have uploaded. Returns `false` if another device compacted the files meanwhile.
+    /// What is missing then is in the new snapshot, which the next sync merges.
     #[allow(clippy::too_many_arguments)]
     fn pull_remote_changes(
         &mut self,
@@ -336,119 +352,88 @@ impl<S: VaultStore, T: DriveTransport> GoogleDriveSyncEngine<S, T> {
         key: Option<&SyncKey>,
         manifest: &DriveManifest,
         all_files: &[DriveFileMeta],
+        first_page_token: Option<String>,
         pending_ids: &HashSet<Uuid>,
         now_ms: u64,
         report: &mut SyncReport,
-    ) -> Result<(), SyncError> {
-        let existing_token = self.store.get_sync_state(SYNC_KEY_START_PAGE_TOKEN)?;
+    ) -> Result<bool, SyncError> {
+        let (mut files, next_page_token) = match first_page_token {
+            Some(token) => (all_files.to_vec(), Some(token)),
+            None => self.list_changed_files(access_token)?,
+        };
+        files.sort_by(|a, b| a.name.cmp(&b.name));
 
-        match existing_token {
-            None => {
-                // Capture token before listing/applying files so concurrent writes aren't missed.
-                let start_token = self.transport.get_start_page_token(access_token)?;
-
-                if let Some(ref snap_id) = manifest.active_snapshot_id {
-                    let downloaded = self.transport.download_file(access_token, snap_id)?;
-                    let snapshot: SnapshotPayload = decode_payload(&downloaded.bytes, key)?;
-                    for snippet in snapshot.snippets {
-                        self.merge_remote_snippet(&snippet, pending_ids, now_ms, report)?;
-                    }
-                    if let Some(acct_prefs) = snapshot.account_prefs {
-                        self.merge_remote_account_prefs(&acct_prefs)?;
-                    }
+        // The snapshot is recognised by its ID, not by the list of changes: that list may already have moved past it
+        // when a sync was interrupted or overlapped with a compaction.
+        if let Some(snapshot_id) = &manifest.active_snapshot_id {
+            if self
+                .store
+                .get_sync_state(SYNC_KEY_MERGED_SNAPSHOT)?
+                .as_ref()
+                != Some(snapshot_id)
+            {
+                let downloaded = self.transport.download_file(access_token, snapshot_id)?;
+                let snapshot: SnapshotPayload = decode_payload(&downloaded.bytes, key)?;
+                for snippet in snapshot.snippets {
+                    self.merge_remote_snippet(&snippet, pending_ids, now_ms, report)?;
                 }
-
-                if let Some(acct_meta) =
-                    all_files.iter().find(|f| f.name == ACCOUNT_PREFS_FILE_NAME)
-                {
-                    let downloaded = self.transport.download_file(access_token, &acct_meta.id)?;
-                    let acct_prefs: AccountPrefsPayload = decode_payload(&downloaded.bytes, key)?;
+                if let Some(acct_prefs) = snapshot.account_prefs {
                     self.merge_remote_account_prefs(&acct_prefs)?;
                 }
-
-                let mut delta_metas: Vec<&DriveFileMeta> = all_files
-                    .iter()
-                    .filter(|f| f.name.starts_with("delta_"))
-                    .collect();
-                delta_metas.sort_by(|a, b| a.name.cmp(&b.name));
-
-                for meta in delta_metas {
-                    let downloaded = self.transport.download_file(access_token, &meta.id)?;
-                    let batch: DeltaBatch = decode_payload(&downloaded.bytes, key)?;
-                    self.apply_delta_batch(batch, pending_ids, now_ms, report)?;
-                }
-
                 self.store
-                    .set_sync_state(SYNC_KEY_START_PAGE_TOKEN, &start_token)?;
-            }
-            Some(mut page_token) => {
-                let mut changed_deltas: Vec<(String, String)> = Vec::new();
-                let mut changed_account_prefs_id: Option<String> = None;
-                let mut changed_snapshot_id: Option<String> = None;
-                let newest_start_token: Option<String>;
-
-                loop {
-                    let page = self.transport.list_changes(access_token, &page_token)?;
-                    for change in page.changes {
-                        if change.removed {
-                            continue;
-                        }
-                        if let Some(file) = change.file {
-                            if file.name.starts_with("delta_") {
-                                changed_deltas.push((file.name, file.id));
-                            } else if file.name == ACCOUNT_PREFS_FILE_NAME {
-                                changed_account_prefs_id = Some(file.id);
-                            } else if manifest
-                                .active_snapshot_id
-                                .as_deref()
-                                .is_some_and(|sid| sid == file.id)
-                            {
-                                changed_snapshot_id = Some(file.id);
-                            }
-                        }
-                    }
-
-                    if let Some(next) = page.next_page_token {
-                        page_token = next;
-                    } else {
-                        newest_start_token = page.new_start_page_token;
-                        break;
-                    }
-                }
-
-                if let Some(snap_id) = changed_snapshot_id {
-                    let downloaded = self.transport.download_file(access_token, &snap_id)?;
-                    let snapshot: SnapshotPayload = decode_payload(&downloaded.bytes, key)?;
-                    for snippet in snapshot.snippets {
-                        self.merge_remote_snippet(&snippet, pending_ids, now_ms, report)?;
-                    }
-                    if let Some(acct_prefs) = snapshot.account_prefs {
-                        self.merge_remote_account_prefs(&acct_prefs)?;
-                    }
-                }
-
-                if let Some(acct_id) = changed_account_prefs_id {
-                    let downloaded = self.transport.download_file(access_token, &acct_id)?;
-                    let acct_prefs: AccountPrefsPayload = decode_payload(&downloaded.bytes, key)?;
-                    self.merge_remote_account_prefs(&acct_prefs)?;
-                }
-
-                changed_deltas.sort_by(|a, b| a.0.cmp(&b.0));
-                for (_, file_id) in changed_deltas {
-                    let downloaded = self.transport.download_file(access_token, &file_id)?;
-                    let batch: DeltaBatch = decode_payload(&downloaded.bytes, key)?;
-                    if batch.device_id != self.device_id {
-                        self.apply_delta_batch(batch, pending_ids, now_ms, report)?;
-                    }
-                }
-
-                if let Some(tok) = newest_start_token {
-                    self.store.set_sync_state(SYNC_KEY_START_PAGE_TOKEN, &tok)?;
-                }
+                    .set_sync_state(SYNC_KEY_MERGED_SNAPSHOT, snapshot_id)?;
             }
         }
 
-        Ok(())
+        if let Some(acct_meta) = files.iter().find(|f| f.name == ACCOUNT_PREFS_FILE_NAME) {
+            let downloaded = self.transport.download_file(access_token, &acct_meta.id)?;
+            let acct_prefs: AccountPrefsPayload = decode_payload(&downloaded.bytes, key)?;
+            self.merge_remote_account_prefs(&acct_prefs)?;
+        }
+
+        let mut is_up_to_date = true;
+        for meta in files.iter().filter(|f| f.name.starts_with("delta_")) {
+            match self.transport.download_file(access_token, &meta.id) {
+                Ok(downloaded) => {
+                    // This device's own batches count too: after a restored backup, they can be newer than the vault.
+                    let batch: DeltaBatch = decode_payload(&downloaded.bytes, key)?;
+                    self.apply_delta_batch(batch, pending_ids, now_ms, report)?;
+                }
+                Err(SyncError::NotFound) => is_up_to_date = false,
+                Err(err) => return Err(err),
+            }
+        }
+
+        if let Some(token) = next_page_token {
+            self.store
+                .set_sync_state(SYNC_KEY_START_PAGE_TOKEN, &token)?;
+        }
+        Ok(is_up_to_date)
+    }
+
+    /// Returns the files added or changed since the last sync that still exist, and the token for the next sync.
+    fn list_changed_files(
+        &self,
+        access_token: &str,
+    ) -> Result<(Vec<DriveFileMeta>, Option<String>), SyncError> {
+        let mut page_token = self
+            .store
+            .get_sync_state(SYNC_KEY_START_PAGE_TOKEN)?
+            .unwrap_or_default();
+        let mut files = BTreeMap::new();
+        loop {
+            let page = self.transport.list_changes(access_token, &page_token)?;
+            for change in page.changes {
+                match change.file {
+                    Some(file) if !change.removed => files.insert(change.file_id, file),
+                    _ => files.remove(&change.file_id),
+                };
+            }
+            match page.next_page_token {
+                Some(next) => page_token = next,
+                None => return Ok((files.into_values().collect(), page.new_start_page_token)),
+            }
+        }
     }
 
     fn apply_delta_batch(

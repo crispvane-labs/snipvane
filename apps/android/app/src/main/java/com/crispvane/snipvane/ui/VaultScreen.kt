@@ -171,6 +171,7 @@ fun VaultScreen(
                             }
                         },
                         onRequestDeleteAccount = { showDeleteConfirm = true },
+                        syncAvailable = bridge.supportsDriveSync,
                         borderStroke = borderStroke,
                     )
                 }
@@ -226,6 +227,7 @@ fun VaultScreen(
                                 }
                             },
                             onRequestDeleteAccount = { showDeleteConfirm = true },
+                            syncAvailable = bridge.supportsDriveSync,
                             borderStroke = borderStroke,
                         )
                     }
@@ -280,9 +282,14 @@ fun VaultScreen(
             title = { Text("Delete Account & Synced Data") },
             text = {
                 Text(
-                    "This permanently deletes local snippets, clears Credential Manager and " +
-                        "Android Keystore keys, cancels background sync, and erases appDataFolder " +
-                        "files in Google Drive.",
+                    if (bridge.supportsDriveSync) {
+                        "This permanently deletes local snippets, clears Credential Manager and " +
+                            "Android Keystore keys, cancels background sync, and erases appDataFolder " +
+                            "files in Google Drive."
+                    } else {
+                        "This permanently deletes local snippets and clears Credential Manager and " +
+                            "Android Keystore keys."
+                    },
                 )
             },
             confirmButton = {
@@ -385,6 +392,7 @@ private fun EditorAndCompliancePane(
     onOpenImeDisclosure: () -> Unit,
     onStartOAuth: () -> Unit,
     onRequestDeleteAccount: () -> Unit,
+    syncAvailable: Boolean,
     borderStroke: BorderStroke?,
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -452,25 +460,31 @@ private fun EditorAndCompliancePane(
 
         Card(border = borderStroke, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val strategyLabel = AndroidAuthCoordinator.selectStrategy(hostProfile.hasGooglePlayServices).name
-                Text("Google Drive Sync ($strategyLabel)", style = MaterialTheme.typography.titleSmall)
-                OutlinedTextField(
-                    value = clientIdInput,
-                    onValueChange = onClientIdChange,
-                    label = { Text("Google OAuth Client ID (drive.appdata + openid)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = passphraseInput,
-                    onValueChange = onPassphraseChange,
-                    label = { Text("E2EE Passphrase (Argon2id + XChaCha20)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(onClick = onStartOAuth, modifier = Modifier.fillMaxWidth()) {
-                    Text("Sign in & Enable Sync")
+                if (syncAvailable) {
+                    val strategyLabel = AndroidAuthCoordinator.selectStrategy(hostProfile.hasGooglePlayServices).name
+                    Text("Google Drive Sync ($strategyLabel)", style = MaterialTheme.typography.titleSmall)
+                    OutlinedTextField(
+                        value = clientIdInput,
+                        onValueChange = onClientIdChange,
+                        label = { Text("Google OAuth Client ID (drive.appdata + openid)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = passphraseInput,
+                        onValueChange = onPassphraseChange,
+                        label = { Text("E2EE Passphrase (Argon2id + XChaCha20)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(onClick = onStartOAuth, modifier = Modifier.fillMaxWidth()) {
+                        Text("Sign in & Enable Sync")
+                    }
+                } else {
+                    // This build has no Drive transport, so it does not offer a sync it cannot do.
+                    Text("Google Drive Sync", style = MaterialTheme.typography.titleSmall)
+                    Text("Sync is not available in this version.", style = MaterialTheme.typography.bodySmall)
                 }
                 OutlinedButton(
                     onClick = onRequestDeleteAccount,

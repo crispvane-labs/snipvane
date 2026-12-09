@@ -23,6 +23,7 @@ async function initPopup() {
   let currentTabUrl = null;
   let currentOriginPattern = null;
   let currentHostname = "";
+  let isSiteApproved = false;
 
   async function refreshTabPermissionStatus() {
     const tabs = await api.tabs.query({ active: true, currentWindow: true });
@@ -47,6 +48,7 @@ async function initPopup() {
       els.siteOriginLabel.textContent = parsed.origin;
 
       const granted = await api.permissions.contains({ origins: [currentOriginPattern] });
+      isSiteApproved = granted;
       els.toggleSiteBtn.disabled = false;
       els.toggleSiteBtn.textContent = granted ? "Disable Auto-Expand" : "Enable on This Site";
       els.toggleSiteBtn.className = granted ? "btn btn-sm" : "btn btn-sm btn-primary";
@@ -103,7 +105,7 @@ async function initPopup() {
         if (res?.inserted) {
           showStatus(`Inserted "${s.trigger}" into active field.`);
         } else {
-          showStatus(res?.reason || "Focus an editable input field on the page first.", true);
+          showStatus(res?.reason || res?.error || "Focus an editable input field on the page first.", true);
         }
       });
 
@@ -117,7 +119,11 @@ async function initPopup() {
           trigger: s.trigger,
           hostname: currentHostname,
         });
-        const text = res?.expanded?.text ?? s.replacement;
+        if (!res?.ok) {
+          showStatus(`This snippet cannot be expanded: ${res?.error}`, true);
+          return;
+        }
+        const text = res.expanded?.text ?? s.replacement;
         try {
           await navigator.clipboard.writeText(text);
           showStatus(`Copied "${s.trigger}" expansion to clipboard.`);
@@ -158,19 +164,23 @@ async function initPopup() {
     if (!currentOriginPattern) {
       return;
     }
-    const alreadyGranted = await api.permissions.contains({ origins: [currentOriginPattern] });
-    if (alreadyGranted) {
-      await api.permissions.remove({ origins: [currentOriginPattern] });
-      await api.runtime.sendMessage({ type: "SYNC_CONTENT_SCRIPTS" });
-      showStatus(`Removed auto-expand permission for ${currentTabUrl.origin}.`);
-    } else {
-      const accepted = await api.permissions.request({ origins: [currentOriginPattern] });
-      if (accepted) {
-        await api.runtime.sendMessage({ type: "SYNC_CONTENT_SCRIPTS" });
-        showStatus(`Enabled auto-expand on ${currentTabUrl.origin}. Reload open tab once if needed.`);
+    const origins = [currentOriginPattern];
+    // Firefox only allows asking for a permission in a click before anything else is awaited.
+    const change = isSiteApproved ? api.permissions.remove({ origins }) : api.permissions.request({ origins });
+    try {
+      const isChanged = await change;
+      if (!isChanged) {
+        showStatus(isSiteApproved ? "The site could not be switched off." : "Site permission request declined.", true);
       } else {
-        showStatus("Site permission request declined.", true);
+        await api.runtime.sendMessage({ type: "SYNC_CONTENT_SCRIPTS" });
+        showStatus(
+          isSiteApproved
+            ? `Switched off auto-expand on ${currentTabUrl.origin}.`
+            : `Switched on auto-expand on ${currentTabUrl.origin}. Reload pages of this site that are already open.`,
+        );
       }
+    } catch (err) {
+      showStatus(err.message, true);
     }
     await refreshTabPermissionStatus();
   });

@@ -1,5 +1,5 @@
 import { createDefaultKdfParams, hashAccountSub } from "./crypto.js";
-import { nextHlc, normalizeSnippet, resolveSnippetLww } from "./storage.js";
+import { nextHlc, normalizeSnippet } from "./storage.js";
 
 export const MANIFEST_FILE_NAME = "manifest.json";
 export const ACCOUNT_PREFS_FILE_NAME = "account_prefs.enc";
@@ -272,6 +272,14 @@ export function createGoogleDriveSyncClient({
     throw new Error("store, transport, and cryptoProvider are required");
   }
 
+  // Two syncs at once would upload everything twice, and on a new account they would create two vaults with different keys.
+  let lastOperation = Promise.resolve();
+  function oneAtATime(operation) {
+    const result = lastOperation.then(operation);
+    lastOperation = result.catch(() => {});
+    return result;
+  }
+
   function decodeJsonPayload(bytes, keyBytes) {
     if (!keyBytes) {
       return JSON.parse(new TextDecoder().decode(bytes));
@@ -286,351 +294,329 @@ export function createGoogleDriveSyncClient({
     return cryptoProvider.encryptDriveJson(keyBytes, obj);
   }
 
-  async function resolveKey(accessToken, accountSub, { passphrase = null, keyBytes = null, allowPlaintextForTests = false } = {}) {
+  async function openRemoteVault(
+    accessToken,
+    accountSub,
+    { passphrase, keyBytes, allowPlaintextForTests },
+  ) {
     const subHash = await hashAccountSub(accountSub);
     const allFiles = await transport.listAppDataFiles(accessToken);
-    const manifestMeta = allFiles.find((f) => f.name === MANIFEST_FILE_NAME) || null;
+    const manifestFile = allFiles.find((f) => f.name === MANIFEST_FILE_NAME);
 
-    if (!manifestMeta) {
+    if (!manifestFile) {
+      const vault = { subHash, allFiles, manifest: null, manifestFile: null };
       if (keyBytes) {
-        return { key: keyBytes, kdfParams: null, subHash, allFiles, manifestMeta: null, manifest: null };
+        return { ...vault, key: keyBytes, kdfParams: null };
       }
       if (passphrase) {
         if (!cryptoProvider.hasWasmDriveE2ee) {
-          throw new Error(
-            "Rust Wasm E2EE module is required to initialize encrypted Drive sync",
-          );
+          throw new Error("Rust Wasm E2EE module is required to initialize encrypted Drive sync");
         }
         const kdfParams = createDefaultKdfParams();
-        const derived = cryptoProvider.deriveDriveKey(passphrase, kdfParams);
-        return { key: derived, kdfParams, subHash, allFiles, manifestMeta: null, manifest: null };
+        return { ...vault, key: cryptoProvider.deriveDriveKey(passphrase, kdfParams), kdfParams };
       }
       if (!allowPlaintextForTests) {
         throw new Error("E2EE passphrase is required to initialize Google Drive sync");
       }
-      return { key: null, kdfParams: null, subHash, allFiles, manifestMeta: null, manifest: null };
+      return { ...vault, key: null, kdfParams: null };
     }
 
-    const dl = await transport.downloadFile(accessToken, manifestMeta.id);
+    const dl = await transport.downloadFile(accessToken, manifestFile.id);
     const manifest = JSON.parse(new TextDecoder().decode(dl.bytes));
     if (manifest.account_sub_hash !== subHash) {
       throw new Error("Signed-in Google account does not match cloud vault manifest");
     }
 
-    let resolvedKey = keyBytes;
-    if (manifest.e2ee_enabled && !resolvedKey) {
+    let key = keyBytes;
+    if (manifest.e2ee_enabled && !key) {
       if (!passphrase) {
         throw new Error("E2EE passphrase required to unlock encrypted cloud vault");
       }
       if (!manifest.kdf_params) {
         throw new Error("Cloud manifest is missing Argon2id KDF parameters");
       }
-      resolvedKey = cryptoProvider.deriveDriveKey(passphrase, manifest.kdf_params);
+      key = cryptoProvider.deriveDriveKey(passphrase, manifest.kdf_params);
+    }
+    if (!manifest.e2ee_enabled && (passphrase || keyBytes)) {
+      throw new Error("A passphrase was given, but the data on Google Drive is not encrypted");
     }
 
     return {
-      key: resolvedKey,
-      kdfParams: manifest.kdf_params || null,
+      key,
       subHash,
       allFiles,
-      manifestMeta: { ...manifestMeta, etag: dl.etag || manifestMeta.etag },
       manifest,
+      manifestFile: { ...manifestFile, etag: dl.etag || manifestFile.etag },
     };
   }
 
-  return {
-    async syncOnce({
-      accessToken,
-      accountSub,
-      passphrase = null,
-      keyBytes = null,
-      allowPlaintextForTests = false,
-      nowMs = Date.now(),
-      deviceLabel = "Web PWA",
-    }) {
-      const report = {
-        pushedDeltas: 0,
-        pulledDeltas: 0,
-        mergedSnippets: 0,
-        conflictsRecorded: 0,
-        compacted: false,
-        syncEpoch: 1,
-      };
-
-      const deviceId = await store.getOrCreateDeviceId();
-      const ctx = await resolveKey(accessToken, accountSub, {
-        passphrase,
-        keyBytes,
-        allowPlaintextForTests,
-      });
-      const activeKey = ctx.key;
-
-      let manifest = ctx.manifest;
-      let manifestFileId = ctx.manifestMeta?.id || null;
-      let manifestEtag = ctx.manifestMeta?.etag || "";
-      const isBootstrap = !manifest;
-
-      if (isBootstrap) {
-        manifest = {
-          schema_version: 1,
-          account_sub_hash: ctx.subHash,
-          active_snapshot_id: null,
-          sync_epoch: 1,
-          e2ee_enabled: Boolean(activeKey),
-          kdf_params: ctx.kdfParams,
-          updated_at_ms: Math.trunc(nowMs),
-        };
-        const bytes = new TextEncoder().encode(JSON.stringify(manifest));
-        const created = await transport.createAppDataFile(
-          accessToken,
-          MANIFEST_FILE_NAME,
-          "application/json",
-          bytes,
-        );
-        manifestFileId = created.id;
-        manifestEtag = created.etag;
-      }
-
-      report.syncEpoch = manifest.sync_epoch;
-
-      const outboxBeforePull = await store.getPendingOutbox();
-      const pendingIds = new Set(outboxBeforePull.ids);
-
-      // 1. Pull snapshot + deltas from Drive when joining or refreshing an existing vault.
-      if (!isBootstrap) {
-        if (manifest.active_snapshot_id) {
-          try {
-            const snapDl = await transport.downloadFile(accessToken, manifest.active_snapshot_id);
-            const snap = decodeJsonPayload(snapDl.bytes, activeKey);
-            if (Array.isArray(snap.snippets)) {
-              const res = await store.importSnippetsMerge(snap.snippets, nowMs, {
-                recordOutbox: false,
-                pendingIds,
-              });
-              report.mergedSnippets += res.mergedCount;
-              report.conflictsRecorded += res.recordedConflicts.length;
-            }
-          } catch (err) {
-            if (err?.status !== 404) {
-              throw err;
-            }
-          }
-        }
-
-        const prevMeta = await store.getSyncMeta();
-        const seenDeltaIds = new Set(Array.isArray(prevMeta.seen_delta_ids) ? prevMeta.seen_delta_ids : []);
-        const deltaFiles = ctx.allFiles
-          .filter((f) => f.name.startsWith("delta_") && f.name.endsWith(".enc"))
-          .sort((a, b) => a.name.localeCompare(b.name));
-
-        const seenPrefix = `delta_${deviceId}_`;
-        for (const df of deltaFiles) {
-          if (df.name.startsWith(seenPrefix) || seenDeltaIds.has(df.id)) {
-            continue;
-          }
-          const dl = await transport.downloadFile(accessToken, df.id);
-          const batch = decodeJsonPayload(dl.bytes, activeKey);
-          report.pulledDeltas += 1;
-          seenDeltaIds.add(df.id);
-          if (Array.isArray(batch.snippets)) {
-            const res = await store.importSnippetsMerge(batch.snippets, nowMs, {
-              recordOutbox: false,
-              pendingIds,
-            });
-            report.mergedSnippets += res.mergedCount;
-            report.conflictsRecorded += res.recordedConflicts.length;
-          }
-        }
-        await store.saveSyncMeta({ seen_delta_ids: Array.from(seenDeltaIds) });
-      }
-
-      // 2. Push local outbox mutations as an encrypted immutable delta batch.
-      const outbox = await store.getPendingOutbox();
-      if (outbox.snippets.length > 0 || outbox.prefsDirty) {
-        const prevMeta = await store.getSyncMeta();
-        const counter = Number(prevMeta.delta_counter || 0) + 1;
-        const prefs = await store.getPreferences();
-        const accountPrefs = {
-          account: {
-            account_sub_hash: ctx.subHash,
-            device_id: deviceId,
-            device_label: deviceLabel,
-            platform: "WebPwa",
-            schema_version: 1,
-            e2ee_enabled: Boolean(activeKey),
-            updated_at: nextHlc(prefs.updated_at, nowMs, deviceId),
-          },
-          preferences: prefs,
-        };
-
-        const acctBytes = encodeJsonPayload(accountPrefs, activeKey);
-        const existingAcct = ctx.allFiles.find((f) => f.name === ACCOUNT_PREFS_FILE_NAME);
-        if (existingAcct) {
-          await transport.updateFileIfMatch(
-            accessToken,
-            existingAcct.id,
-            existingAcct.etag,
-            "application/octet-stream",
-            acctBytes,
-          );
-        } else {
-          await transport.createAppDataFile(
-            accessToken,
-            ACCOUNT_PREFS_FILE_NAME,
-            "application/octet-stream",
-            acctBytes,
-          );
-        }
-
-        const deltaName = `delta_${deviceId}_${Math.trunc(nowMs)}_${counter}.enc`;
-        const batch = {
-          device_id: deviceId,
-          created_at_ms: Math.trunc(nowMs),
-          snippets: outbox.snippets.map((s) => normalizeSnippet(s, deviceId, nowMs)),
-          account_prefs: accountPrefs,
-        };
-        const deltaBytes = encodeJsonPayload(batch, activeKey);
-        await transport.createAppDataFile(
-          accessToken,
-          deltaName,
-          "application/octet-stream",
-          deltaBytes,
-        );
-        await store.clearOutbox();
-        await store.saveSyncMeta({ delta_counter: counter });
-        report.pushedDeltas += 1;
-      }
-
-      // 3. Compact deltas into a fresh snapshot once threshold is reached.
-      const latestFiles = await transport.listAppDataFiles(accessToken);
-      const accumulatedDeltas = latestFiles.filter(
-        (f) => f.name.startsWith("delta_") && f.name.endsWith(".enc"),
-      );
-      if (accumulatedDeltas.length > compactionThreshold) {
-        await this.compactNow({
-          accessToken,
-          manifest,
-          manifestFileId,
-          manifestEtag,
-          keyBytes: activeKey,
-          deltaFiles: accumulatedDeltas,
-          nowMs,
-        });
-        report.compacted = true;
-        report.syncEpoch = manifest.sync_epoch;
-      }
-
-      await store.saveSyncMeta({
-        sync_epoch: manifest.sync_epoch,
-        account_sub_hash: ctx.subHash,
-        e2ee_enabled: Boolean(activeKey),
-        kdf_params: manifest.kdf_params || null,
-        last_synced_at_ms: Math.trunc(nowMs),
-      });
-
+  async function performSync({
+    accessToken,
+    accountSub,
+    passphrase = null,
+    keyBytes = null,
+    allowPlaintextForTests = false,
+    nowMs = Date.now(),
+    deviceLabel = "Web PWA",
+    alwaysCompact = false,
+  }) {
+    const report = {
+      pushedDeltas: 0,
+      pulledDeltas: 0,
+      mergedSnippets: 0,
+      conflictsRecorded: 0,
+      compacted: false,
+      syncEpoch: 0,
+    };
+    const deviceId = await store.getOrCreateDeviceId();
+    const remote = await openRemoteVault(accessToken, accountSub, {
+      passphrase,
+      keyBytes,
+      allowPlaintextForTests,
+    });
+    if (!remote.manifest && alwaysCompact) {
       return report;
+    }
+    const manifest = remote.manifest ?? {
+      schema_version: 1,
+      account_sub_hash: remote.subHash,
+      active_snapshot_id: null,
+      sync_epoch: 1,
+      e2ee_enabled: Boolean(remote.key),
+      kdf_params: remote.kdfParams,
+      updated_at_ms: Math.trunc(nowMs),
+    };
+    report.syncEpoch = manifest.sync_epoch;
+
+    // 1. Merge what the other devices have uploaded. This device's own files count too: after a restored backup, they can
+    // be newer than the vault.
+    const syncMeta = await store.getSyncMeta();
+    const mergedDeltaIds = new Set(syncMeta.seen_delta_ids ?? []);
+    const deltaFiles = remote.allFiles
+      .filter((f) => f.name.startsWith("delta_") && f.name.endsWith(".enc"))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const accountPrefsFiles = remote.allFiles.filter((f) => f.name === ACCOUNT_PREFS_FILE_NAME);
+    const pendingIds = new Set((await store.getPendingOutbox()).ids);
+
+    // Another device can compact the files meanwhile. What is missing then is in its snapshot, for the next sync to merge.
+    let isUpToDate = true;
+    async function download(fileId) {
+      try {
+        const { bytes } = await transport.downloadFile(accessToken, fileId);
+        return decodeJsonPayload(bytes, remote.key);
+      } catch (err) {
+        if (err?.status !== 404) {
+          throw err;
+        }
+        isUpToDate = false;
+        return null;
+      }
+    }
+    async function merge(batch) {
+      const { mergedCount, recordedConflicts } = await store.importSnippetsMerge(
+        Array.isArray(batch?.snippets) ? batch.snippets : [],
+        nowMs,
+        { recordOutbox: false, pendingIds },
+      );
+      report.mergedSnippets += mergedCount;
+      report.conflictsRecorded += recordedConflicts.length;
+      await store.mergePreferences(batch?.account_prefs?.preferences);
+    }
+
+    if (manifest.active_snapshot_id) {
+      await merge(await download(manifest.active_snapshot_id));
+    }
+    for (const file of accountPrefsFiles) {
+      await merge({ account_prefs: await download(file.id) });
+    }
+    for (const file of deltaFiles) {
+      if (mergedDeltaIds.has(file.id)) {
+        continue;
+      }
+      const batch = await download(file.id);
+      if (batch) {
+        await merge(batch);
+        mergedDeltaIds.add(file.id);
+        report.pulledDeltas += 1;
+      }
+    }
+
+    // A missing manifest is only replaced once the files that are there could be read. Another device may still know the
+    // key parameters they were encrypted with.
+    const manifestFile =
+      remote.manifestFile ??
+      (await transport.createAppDataFile(
+        accessToken,
+        MANIFEST_FILE_NAME,
+        "application/json",
+        new TextEncoder().encode(JSON.stringify(manifest)),
+      ));
+
+    // 2. Upload what was changed on this device.
+    const outbox = await store.getPendingOutbox();
+    const preferences = await store.getPreferences();
+    const accountPrefs = {
+      account: {
+        account_sub_hash: remote.subHash,
+        device_id: deviceId,
+        device_label: deviceLabel,
+        platform: "WebPwa",
+        schema_version: 1,
+        e2ee_enabled: Boolean(remote.key),
+        updated_at: nextHlc(preferences.updated_at, nowMs, deviceId),
+      },
+      preferences,
+    };
+    // Even without changes, the first device uploads this file. Others notice a mistyped passphrase when they cannot read it.
+    if (outbox.prefsDirty || accountPrefsFiles.length === 0) {
+      await uploadAccountPrefs(accessToken, accountPrefsFiles[0], accountPrefs, remote.key);
+    }
+
+    const deltaIds = deltaFiles.map((f) => f.id);
+    let deltaCounter = Number(syncMeta.delta_counter || 0);
+    if (outbox.snippets.length > 0 || outbox.prefsDirty) {
+      deltaCounter += 1;
+      const batch = {
+        device_id: deviceId,
+        created_at_ms: Math.trunc(nowMs),
+        snippets: outbox.snippets.map((s) => normalizeSnippet(s, deviceId, nowMs)),
+        account_prefs: outbox.prefsDirty ? accountPrefs : null,
+      };
+      const deltaFile = await transport.createAppDataFile(
+        accessToken,
+        `delta_${deviceId}_${Math.trunc(nowMs)}_${deltaCounter}.enc`,
+        "application/octet-stream",
+        encodeJsonPayload(batch, remote.key),
+      );
+      deltaIds.push(deltaFile.id);
+      mergedDeltaIds.add(deltaFile.id);
+      await store.markUploaded({
+        snippets: outbox.snippets,
+        preferences: outbox.prefsDirty ? preferences : null,
+      });
+      report.pushedDeltas += 1;
+    }
+
+    // 3. Replace many deltas by one snapshot. Only those that are in this vault may go: others can arrive at any time.
+    if (isUpToDate && (alwaysCompact || deltaIds.length > compactionThreshold)) {
+      const snapshot = {
+        sync_epoch: Number(manifest.sync_epoch || 1) + 1,
+        created_at_ms: Math.trunc(nowMs),
+        snippets: await store.listSnippets({ includeDeleted: true }),
+        account_prefs: { ...accountPrefs, preferences: await store.getPreferences() },
+      };
+      report.compacted = await compact(accessToken, {
+        manifest,
+        manifestFile,
+        snapshot,
+        deltaIds,
+        key: remote.key,
+      });
+      if (report.compacted) {
+        report.syncEpoch = snapshot.sync_epoch;
+        deltaIds.length = 0;
+      }
+    }
+
+    await store.saveSyncMeta({
+      sync_epoch: report.syncEpoch,
+      delta_counter: deltaCounter,
+      seen_delta_ids: deltaIds.filter((id) => mergedDeltaIds.has(id)),
+      account_sub_hash: remote.subHash,
+      e2ee_enabled: Boolean(remote.key),
+      kdf_params: manifest.kdf_params || null,
+      last_synced_at_ms: Math.trunc(nowMs),
+    });
+    return report;
+  }
+
+  async function uploadAccountPrefs(accessToken, existingFile, accountPrefs, key) {
+    const bytes = encodeJsonPayload(accountPrefs, key);
+    const mimeType = "application/octet-stream";
+    if (!existingFile) {
+      await transport.createAppDataFile(accessToken, ACCOUNT_PREFS_FILE_NAME, mimeType, bytes);
+      return;
+    }
+    try {
+      const { id, etag } = existingFile;
+      await transport.updateFileIfMatch(accessToken, id, etag, mimeType, bytes);
+    } catch (err) {
+      // Another device has just changed the file. The delta contains the preferences too, so none of the two are lost.
+      if (err?.status !== 412) {
+        throw err;
+      }
+    }
+  }
+
+  /** Returns false if another device compacted first. Its snapshot counts, and the deltas stay for the next time. */
+  async function compact(accessToken, { manifest, manifestFile, snapshot, deltaIds, key }) {
+    const snapshotFile = await transport.createAppDataFile(
+      accessToken,
+      `snapshot_${snapshot.sync_epoch}.enc`,
+      "application/octet-stream",
+      encodeJsonPayload(snapshot, key),
+    );
+    const nextManifest = {
+      ...manifest,
+      sync_epoch: snapshot.sync_epoch,
+      active_snapshot_id: snapshotFile.id,
+      updated_at_ms: snapshot.created_at_ms,
+    };
+    let isCommitted = true;
+    try {
+      await transport.updateFileIfMatch(
+        accessToken,
+        manifestFile.id,
+        manifestFile.etag,
+        "application/json",
+        new TextEncoder().encode(JSON.stringify(nextManifest)),
+      );
+    } catch (err) {
+      if (err?.status !== 412) {
+        throw err;
+      }
+      isCommitted = false;
+    }
+    const obsoleteIds = isCommitted ? [...deltaIds, manifest.active_snapshot_id] : [snapshotFile.id];
+    for (const id of obsoleteIds.filter(Boolean)) {
+      // A file that stays behind does no harm, because merging it again changes nothing.
+      await transport.deleteFile(accessToken, id).catch(() => {});
+    }
+    return isCommitted;
+  }
+
+  return {
+    syncOnce(options) {
+      return oneAtATime(() => performSync(options));
     },
 
-    async compactNow({
-      accessToken,
-      manifest = null,
-      manifestFileId = null,
-      manifestEtag = "",
-      keyBytes = null,
-      deltaFiles = null,
-      accountSub = null,
-      passphrase = null,
-      nowMs = Date.now(),
-    }) {
-      let resolvedManifest = manifest;
-      let resolvedManifestId = manifestFileId;
-      let resolvedEtag = manifestEtag;
-      let resolvedKey = keyBytes;
-      let filesToCheck = deltaFiles;
-
-      if (!resolvedManifest) {
-        if (!accountSub) {
-          throw new Error("accountSub is required for standalone compaction");
-        }
-        const ctx = await resolveKey(accessToken, accountSub, {
-          passphrase,
-          keyBytes,
-          allowPlaintextForTests: !keyBytes && !passphrase,
-        });
-        resolvedManifest = ctx.manifest;
-        resolvedManifestId = ctx.manifestMeta?.id;
-        resolvedEtag = ctx.manifestMeta?.etag || "";
-        resolvedKey = ctx.key;
-        filesToCheck = ctx.allFiles.filter(
-          (f) => f.name.startsWith("delta_") && f.name.endsWith(".enc"),
-        );
-      }
-
-      if (!resolvedManifest || !resolvedManifestId) {
-        return { compacted: false, syncEpoch: 0 };
-      }
-
-      const nextEpoch = Number(resolvedManifest.sync_epoch || 1) + 1;
-      const allSnippets = await store.listSnippets({ includeDeleted: true });
-      const snapshotPayload = {
-        sync_epoch: nextEpoch,
-        created_at_ms: Math.trunc(nowMs),
-        snippets: allSnippets,
-        account_prefs: null,
-      };
-      const snapBytes = encodeJsonPayload(snapshotPayload, resolvedKey);
-      const snapFile = await transport.createAppDataFile(
-        accessToken,
-        `snapshot_${nextEpoch}.enc`,
-        "application/octet-stream",
-        snapBytes,
-      );
-
-      const previousSnapId = resolvedManifest.active_snapshot_id;
-      resolvedManifest.sync_epoch = nextEpoch;
-      resolvedManifest.active_snapshot_id = snapFile.id;
-      resolvedManifest.updated_at_ms = Math.trunc(nowMs);
-
-      const updatedMeta = await transport.updateFileIfMatch(
-        accessToken,
-        resolvedManifestId,
-        resolvedEtag,
-        "application/json",
-        new TextEncoder().encode(JSON.stringify(resolvedManifest)),
-      );
-
-      for (const df of filesToCheck || []) {
-        await transport.deleteFile(accessToken, df.id);
-      }
-      if (previousSnapId && previousSnapId !== snapFile.id) {
-        await transport.deleteFile(accessToken, previousSnapId);
-      }
-
-      await store.saveSyncMeta({
-        sync_epoch: nextEpoch,
-        seen_delta_ids: [],
-        last_synced_at_ms: Math.trunc(nowMs),
+    /** Syncs, and then replaces the deltas by a snapshot however few there are. */
+    compactNow(options) {
+      return oneAtATime(async () => {
+        const { compacted, syncEpoch } = await performSync({ ...options, alwaysCompact: true });
+        return { compacted, syncEpoch };
       });
-
-      return { compacted: true, syncEpoch: nextEpoch, manifestEtag: updatedMeta.etag };
     },
 
     /**
-     * Deletes all synced cloud files in `appDataFolder`, revokes OAuth tokens if supplied,
-     * and wipes local IndexedDB/Memory vault state.
+     * Deletes the files on Google Drive, revokes the token and clears this device. If the files cannot be deleted, this
+     * device keeps its data, so that the user can try again.
      */
-    async deleteAccountAndCloudData({ accessToken = null, revokeFn = null } = {}) {
-      if (accessToken) {
-        const files = await transport.listAppDataFiles(accessToken);
-        for (const f of files) {
-          await transport.deleteFile(accessToken, f.id);
+    deleteAccountAndCloudData({ accessToken = null, revokeFn = null } = {}) {
+      return oneAtATime(async () => {
+        let revokedToken = false;
+        if (accessToken) {
+          const files = await transport.listAppDataFiles(accessToken);
+          // Without the manifest, what is left after an interruption could not be decrypted any more, so it goes last.
+          const isManifest = (f) => f.name === MANIFEST_FILE_NAME;
+          for (const f of [...files.filter((f) => !isManifest(f)), ...files.filter(isManifest)]) {
+            await transport.deleteFile(accessToken, f.id);
+          }
+          revokedToken = Boolean(await Promise.resolve(revokeFn?.(accessToken)).catch(() => false));
         }
-        if (typeof revokeFn === "function") {
-          await revokeFn(accessToken);
-        }
-      }
-      await store.wipeAllLocalData();
-      return { deletedCloudFiles: Boolean(accessToken), wipedLocalStore: true };
+        await store.wipeAllLocalData();
+        return { deletedCloudFiles: Boolean(accessToken), revokedToken, wipedLocalStore: true };
+      });
     },
   };
 }

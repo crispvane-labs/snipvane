@@ -39,21 +39,21 @@ The complete machine-readable CycloneDX 1.5 Software Bill of Materials (SBOM) co
 
 | Group | Artifact | Version | License / Election |
 | :--- | :--- | :--- | :--- |
-| `androidx.activity` | `activity-compose` | `1.10.1` | Apache-2.0 |
-| `androidx.compose` | `compose-bom` | `2025.02.00` | Apache-2.0 |
+| `androidx.activity` | `activity-compose` | `1.13.0` | Apache-2.0 |
+| `androidx.compose` | `compose-bom` | `2026.12.00` | Apache-2.0 |
 | `androidx.compose.material3` | `material3` | `bom-managed` | Apache-2.0 |
 | `androidx.compose.material3` | `material3-window-size-class` | `bom-managed` | Apache-2.0 |
 | `androidx.compose.ui` | `ui` | `bom-managed` | Apache-2.0 |
 | `androidx.compose.ui` | `ui-graphics` | `bom-managed` | Apache-2.0 |
-| `androidx.core` | `core-ktx` | `1.15.0` | Apache-2.0 |
-| `androidx.credentials` | `credentials` | `1.5.0` | Apache-2.0 |
-| `androidx.credentials` | `credentials-play-services-auth` | `1.5.0` | Apache-2.0 |
-| `androidx.lifecycle` | `lifecycle-runtime-ktx` | `2.8.7` | Apache-2.0 |
-| `androidx.work` | `work-runtime-ktx` | `2.10.0` | Apache-2.0 |
-| `com.google.android.gms` | `play-services-auth` | `21.3.0` | Android Software Development Kit License |
-| `com.google.android.libraries.identity.googleid` | `googleid` | `1.1.1` | Apache-2.0 |
+| `androidx.core` | `core-ktx` | `1.19.1` | Apache-2.0 |
+| `androidx.credentials` | `credentials` | `1.6.0` | Apache-2.0 |
+| `androidx.credentials` | `credentials-play-services-auth` | `1.6.0` | Apache-2.0 |
+| `androidx.lifecycle` | `lifecycle-runtime-ktx` | `2.11.1` | Apache-2.0 |
+| `androidx.work` | `work-runtime-ktx` | `2.12.0` | Apache-2.0 |
+| `com.google.android.gms` | `play-services-auth` | `22.0.0` | Android Software Development Kit License |
+| `com.google.android.libraries.identity.googleid` | `googleid` | `1.2.1` | Apache-2.0 |
 | `junit` | `junit` | `4.13.2` | EPL-1.0 (test-only) |
-| `net.java.dev.jna` | `jna` | `5.16.0` | Apache-2.0 (elected under dual LGPL-2.1-or-later OR Apache-2.0) |
+| `net.java.dev.jna` | `jna` | `5.19.1` | Apache-2.0 (elected under dual LGPL-2.1-or-later OR Apache-2.0) |
 
 ---
 

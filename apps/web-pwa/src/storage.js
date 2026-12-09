@@ -109,6 +109,11 @@ export function normalizeSnippet(raw, fallbackDeviceId = "pwa-device", fallbackN
   };
 }
 
+/** Imported files can contain anything. */
+function isSnippet(raw) {
+  return Boolean(raw) && typeof raw === "object" && Boolean(raw.trigger || raw.deleted);
+}
+
 /**
  * Creates canonical `UserPreferences` matching `core/engine/src/model.rs`.
  */
@@ -168,6 +173,15 @@ export function resolveSnippetLww(existing, incoming, detectedAtMs = Date.now())
 }
 
 function attachSharedVaultMethods(backend) {
+  // A change reads the stored value and writes the changed one back. Without taking turns, one of two changes made at the
+  // same time could be lost.
+  let lastChange = Promise.resolve();
+  function takeTurns(change) {
+    const result = lastChange.then(change);
+    lastChange = result.catch(() => {});
+    return result;
+  }
+
   return {
     backendKind: backend.kind,
 
@@ -176,13 +190,15 @@ function attachSharedVaultMethods(backend) {
     },
 
     async getOrCreateDeviceId() {
-      const existing = await backend.getMeta("device_id");
-      if (typeof existing === "string" && existing.length >= 8) {
-        return existing;
-      }
-      const created = generateUuid();
-      await backend.setMeta("device_id", created);
-      return created;
+      return takeTurns(async () => {
+        const existing = await backend.getMeta("device_id");
+        if (typeof existing === "string" && existing.length >= 8) {
+          return existing;
+        }
+        const created = generateUuid();
+        await backend.setMeta("device_id", created);
+        return created;
+      });
     },
 
     async listSnippets({ includeDeleted = false } = {}) {
@@ -198,32 +214,36 @@ function attachSharedVaultMethods(backend) {
 
     async upsertSnippet(rawSnippet, { recordOutbox = true, nowMs = Date.now() } = {}) {
       const deviceId = await this.getOrCreateDeviceId();
-      const normalized = normalizeSnippet(rawSnippet, deviceId, nowMs);
-      const existing = await backend.getSnippet(normalized.id);
-      if (existing && compareHlc(normalized.updated_at, existing.updated_at) < 0) {
-        return { snippet: existing, changed: false, conflict: null };
-      }
-      await backend.putSnippet(normalized);
-      if (recordOutbox) {
-        await backend.queueOutboxSnippet(normalized.id);
-      }
-      return { snippet: normalized, changed: true, conflict: null };
+      return takeTurns(async () => {
+        const normalized = normalizeSnippet(rawSnippet, deviceId, nowMs);
+        const existing = await backend.getSnippet(normalized.id);
+        if (existing && compareHlc(normalized.updated_at, existing.updated_at) < 0) {
+          return { snippet: existing, changed: false, conflict: null };
+        }
+        await backend.putSnippet(normalized);
+        if (recordOutbox) {
+          await backend.queueOutboxSnippet(normalized.id);
+        }
+        return { snippet: normalized, changed: true, conflict: null };
+      });
     },
 
     async softDeleteSnippet(id, nowMs = Date.now()) {
-      const existing = await backend.getSnippet(id);
-      if (!existing) {
-        return null;
-      }
       const deviceId = await this.getOrCreateDeviceId();
-      const next = {
-        ...existing,
-        deleted: true,
-        updated_at: nextHlc(existing.updated_at, nowMs, deviceId),
-      };
-      await backend.putSnippet(next);
-      await backend.queueOutboxSnippet(next.id);
-      return next;
+      return takeTurns(async () => {
+        const existing = await backend.getSnippet(id);
+        if (!existing) {
+          return null;
+        }
+        const next = {
+          ...existing,
+          deleted: true,
+          updated_at: nextHlc(existing.updated_at, nowMs, deviceId),
+        };
+        await backend.putSnippet(next);
+        await backend.queueOutboxSnippet(next.id);
+        return next;
+      });
     },
 
     async listConflicts() {
@@ -275,11 +295,13 @@ function attachSharedVaultMethods(backend) {
     },
 
     async savePreferences(nextPrefs, { recordOutbox = true } = {}) {
-      await backend.setMeta("preferences", deepClone(nextPrefs));
-      if (recordOutbox) {
-        await backend.setMeta("prefs_dirty", true);
-      }
-      return nextPrefs;
+      return takeTurns(async () => {
+        await backend.setMeta("preferences", deepClone(nextPrefs));
+        if (recordOutbox) {
+          await backend.setMeta("prefs_dirty", true);
+        }
+        return nextPrefs;
+      });
     },
 
     async getSyncMeta() {
@@ -299,10 +321,12 @@ function attachSharedVaultMethods(backend) {
     },
 
     async saveSyncMeta(patch) {
-      const current = await this.getSyncMeta();
-      const merged = { ...current, ...deepClone(patch) };
-      await backend.setMeta("sync_meta", merged);
-      return merged;
+      return takeTurns(async () => {
+        const current = await this.getSyncMeta();
+        const merged = { ...current, ...deepClone(patch) };
+        await backend.setMeta("sync_meta", merged);
+        return merged;
+      });
     },
 
     async getPendingOutbox() {
@@ -318,9 +342,37 @@ function attachSharedVaultMethods(backend) {
       return { ids, snippets, prefsDirty };
     },
 
-    async clearOutbox() {
-      await backend.setMeta("outbox_ids", []);
-      await backend.setMeta("prefs_dirty", false);
+    /** Removes what was uploaded from the outbox, unless it has been changed again since. */
+    async markUploaded({ snippets, preferences }) {
+      return takeTurns(async () => {
+        const uploadedIds = new Set();
+        for (const uploaded of snippets) {
+          const current = await backend.getSnippet(uploaded.id);
+          if (compareHlc(uploaded.updated_at, current?.updated_at) === 0) {
+            uploadedIds.add(uploaded.id);
+          }
+        }
+        const ids = (await backend.getMeta("outbox_ids")) || [];
+        await backend.setMeta(
+          "outbox_ids",
+          ids.filter((id) => !uploadedIds.has(id)),
+        );
+        const currentPreferences = await backend.getMeta("preferences");
+        if (
+          preferences &&
+          compareHlc(preferences.updated_at, currentPreferences?.updated_at) === 0
+        ) {
+          await backend.setMeta("prefs_dirty", false);
+        }
+      });
+    },
+
+    /** Takes over preferences from another device if they are newer. */
+    async mergePreferences(incoming) {
+      const current = await this.getPreferences();
+      if (incoming && compareHlc(incoming.updated_at, current.updated_at) > 0) {
+        await this.savePreferences({ ...current, ...incoming }, { recordOutbox: false });
+      }
     },
 
     async exportVaultJson() {
@@ -340,35 +392,46 @@ function attachSharedVaultMethods(backend) {
       { recordOutbox = true, pendingIds = null } = {},
     ) {
       const deviceId = await this.getOrCreateDeviceId();
-      let mergedCount = 0;
-      const recordedConflicts = [];
-      for (const raw of incomingList) {
-        const normalized = normalizeSnippet(raw, deviceId, nowMs);
-        const existing = await backend.getSnippet(normalized.id);
-        const { winner, changed, conflict } = resolveSnippetLww(existing, normalized, nowMs);
-        const isConcurrentCrossDeviceConflict =
-          conflict &&
-          existing &&
-          existing.updated_at?.device_id !== normalized.updated_at?.device_id &&
-          (pendingIds === null || pendingIds.has(normalized.id));
+      return takeTurns(async () => {
+        let mergedCount = 0;
+        const recordedConflicts = [];
+        for (const raw of incomingList) {
+          if (!isSnippet(raw)) {
+            continue;
+          }
+          const normalized = normalizeSnippet(raw, deviceId, nowMs);
+          const existing = await backend.getSnippet(normalized.id);
+          if (recordOutbox && existing?.deleted && !normalized.deleted) {
+            // Somebody who imports a backup wants the snippets in it back, even those deleted since.
+            normalized.updated_at = nextHlc(existing.updated_at, nowMs, deviceId);
+          }
+          const { winner, changed, conflict } = resolveSnippetLww(existing, normalized, nowMs);
+          const isConcurrentCrossDeviceConflict =
+            conflict &&
+            existing &&
+            existing.updated_at?.device_id !== normalized.updated_at?.device_id &&
+            (pendingIds === null || pendingIds.has(normalized.id));
 
-        if (changed || !existing) {
-          await backend.putSnippet(winner);
-          mergedCount += 1;
-          if (recordOutbox) {
-            await backend.queueOutboxSnippet(winner.id);
+          if (changed || !existing) {
+            await backend.putSnippet(winner);
+            mergedCount += 1;
+            if (recordOutbox) {
+              await backend.queueOutboxSnippet(winner.id);
+            }
+          }
+          if (isConcurrentCrossDeviceConflict) {
+            await backend.appendConflict(conflict);
+            recordedConflicts.push(conflict);
           }
         }
-        if (isConcurrentCrossDeviceConflict) {
-          await backend.appendConflict(conflict);
-          recordedConflicts.push(conflict);
-        }
-      }
-      return { mergedCount, recordedConflicts };
+        return { mergedCount, recordedConflicts };
+      });
     },
 
     async wipeAllLocalData() {
-      await backend.wipeAll();
+      return takeTurns(async () => {
+        await backend.wipeAll();
+      });
     },
   };
 }
@@ -457,15 +520,14 @@ export function createIndexedDbVaultStore(idbFactory = globalThis.indexedDB) {
     const db = await openDb();
     return new Promise((resolve, reject) => {
       const tx = db.transaction(storeName, mode);
-      const store = tx.objectStore(storeName);
-      let result;
+      let request;
       try {
-        result = fn(store);
+        request = fn(tx.objectStore(storeName));
       } catch (err) {
         reject(err);
         return;
       }
-      tx.oncomplete = () => resolve(result?.result !== undefined ? result.result : result);
+      tx.oncomplete = () => resolve(request.result);
       tx.onerror = () => reject(tx.error || new Error("IndexedDB transaction failed"));
       tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
     });

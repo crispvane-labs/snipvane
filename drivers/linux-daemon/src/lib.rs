@@ -562,7 +562,7 @@ mod tests {
                     HostEventOutcome::Expanded {
                         trigger: ";multi".to_string(),
                         used_clipboard: true,
-                        cursor_back_graphemes: 5,
+                        cursor_back_graphemes: 6,
                     }
                 );
             }
@@ -579,7 +579,7 @@ mod tests {
             .sink()
             .recorded_ops()
             .iter()
-            .any(|op| matches!(op, UnixInjectOp::MoveLeft { graphemes: 5, .. })));
+            .any(|op| matches!(op, UnixInjectOp::MoveLeft { graphemes: 6, .. })));
         assert_eq!(host.sink().clipboard_text(), Some("USER_ORIG"));
 
         // FreeBSD `PlatformKind::Bsd` runs cleanly on `X11XTest` and blocks `org.gnome.seahorse` & `pinentry`.

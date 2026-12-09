@@ -21,28 +21,16 @@ class DriveSyncWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result {
-        val accessToken = KeystoreVault.getSecret(applicationContext, KEY_ACCESS_TOKEN)
-        val accountSub = KeystoreVault.getSecret(applicationContext, KEY_ACCOUNT_SUB)
-        if (accessToken.isNullOrBlank() || accountSub.isNullOrBlank()) {
-            return Result.success()
+    override suspend fun doWork(): Result =
+        when (DriveSyncRun.run(FallbackLocalEngineBridge()) { KeystoreVault.getSecret(applicationContext, it) }) {
+            DriveSyncOutcome.SIGNED_OUT, DriveSyncOutcome.SYNCED -> Result.success()
+            // This build cannot sync, so the run fails rather than reporting a sync that did not happen.
+            DriveSyncOutcome.UNAVAILABLE -> Result.failure()
+            DriveSyncOutcome.RETRY -> Result.retry()
         }
-
-        val passphrase = KeystoreVault.getSecret(applicationContext, KEY_SYNC_PASSPHRASE)
-        val bridge = FallbackLocalEngineBridge()
-        return try {
-            bridge.syncWithGoogleDrive(accessToken, accountSub, passphrase)
-            Result.success()
-        } catch (_: Exception) {
-            Result.retry()
-        }
-    }
 
     companion object {
         private const val WORK_NAME = "text_expander_drive_sync"
-        private const val KEY_ACCESS_TOKEN = "drive_access_token"
-        private const val KEY_ACCOUNT_SUB = "drive_account_sub"
-        private const val KEY_SYNC_PASSPHRASE = "drive_sync_passphrase"
 
         fun schedulePeriodicSync(context: Context, intervalMinutes: Long = 15L) {
             val constraints = Constraints.Builder()

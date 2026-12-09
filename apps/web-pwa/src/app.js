@@ -1,4 +1,4 @@
-import { createCryptoProvider, zeroizeBytes } from "./crypto.js";
+import { createCryptoProvider } from "./crypto.js";
 import { createGoogleDriveSyncClient, createHttpDriveTransport } from "./drive-sync.js";
 import {
   createTriggerAdapter,
@@ -71,6 +71,15 @@ function downloadBlobFile(filename, data, mimeType) {
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function describeDeletion({ deletedCloudFiles, revokedToken }) {
+  if (!deletedCloudFiles) {
+    return "Deleted all data on this device. Not signed in, so synced files in Google Drive were not touched: to delete them too, sign in and repeat this.";
+  }
+  return revokedToken
+    ? "Deleted all data on this device and all synced files in Google Drive, and revoked the access to the account."
+    : "Deleted all data on this device and all synced files in Google Drive. The access could not be revoked: remove it in the settings of the Google account.";
 }
 
 async function tryLoadWasmModule() {
@@ -188,6 +197,16 @@ async function bootstrapApp() {
     els.compactNowBtn.disabled = !signedIn;
   }
 
+  /** Returns `undefined` if a snippet cannot be expanded, for example because it contains itself. */
+  function tryToExpand(expand) {
+    try {
+      return expand();
+    } catch (err) {
+      showBanner(`This snippet cannot be expanded: ${err.message}`, "error");
+      return undefined;
+    }
+  }
+
   function switchTab(target) {
     for (const btn of els.tabButtons) {
       btn.setAttribute("aria-selected", btn.dataset.tab === target ? "true" : "false");
@@ -242,6 +261,9 @@ async function bootstrapApp() {
   async function refreshAllViews() {
     const snippets = await store.listSnippets({ includeDeleted: false });
     adapter.loadSnippets(await store.listSnippets({ includeDeleted: true }));
+    const preferences = await store.getPreferences();
+    adapter.setPreferences(preferences);
+    els.sandboxUndoEnabled.checked = preferences.undo_on_backspace !== false;
 
     const query = els.vaultSearch.value.trim().toLowerCase();
     const visible = snippets.filter((s) => {
@@ -290,9 +312,11 @@ async function bootstrapApp() {
       copyBtn.className = "btn btn-sm btn-primary";
       copyBtn.textContent = "Copy Expanded";
       copyBtn.addEventListener("click", async () => {
-        const res = adapter.expandByTrigger(s.trigger, {
-          clipboardText: els.sandboxClipboard.value,
-        });
+        const clipboardText = els.sandboxClipboard.value;
+        const res = tryToExpand(() => adapter.expandByTrigger(s.trigger, { clipboardText }));
+        if (res === undefined) {
+          return;
+        }
         const text = res ? res.text : s.replacement;
         try {
           await navigator.clipboard.writeText(text);
@@ -424,13 +448,14 @@ async function bootstrapApp() {
     els.oauthClientId.value = savedClientId;
   }
 
-  if (window.location.search && (window.location.search.includes("code=") || window.location.search.includes("error="))) {
+  const callback = window.location.search;
+  if (callback.includes("code=") || callback.includes("error=")) {
     const expectedState = sessionStorage.getItem(PKCE_STATE_KEY);
     const verifier = sessionStorage.getItem(PKCE_VERIFIER_KEY);
     const clientId = sessionStorage.getItem(PKCE_CLIENT_ID_KEY);
     window.history.replaceState({}, document.title, getCleanRedirectUri());
     try {
-      const { code } = parseOAuthCallback(window.location.search, expectedState);
+      const { code } = parseOAuthCallback(callback, expectedState);
       const tokenPayload = await exchangeCodeForTokens({
         clientId,
         redirectUri: getCleanRedirectUri(),
@@ -438,10 +463,9 @@ async function bootstrapApp() {
         codeVerifier: verifier,
         fetchImpl: window.fetch.bind(window),
       });
+      // Without the name of the account, its vault could not be told from that of another account.
+      session.accountSub = extractSubjectFromIdToken(tokenPayload.id_token);
       session.accessToken = tokenPayload.access_token;
-      session.accountSub = tokenPayload.id_token
-        ? extractSubjectFromIdToken(tokenPayload.id_token)
-        : "google-sub-session";
       sessionStorage.removeItem(PKCE_VERIFIER_KEY);
       sessionStorage.removeItem(PKCE_STATE_KEY);
       showBanner("Google OAuth PKCE sign-in succeeded (appDataFolder scope only).", "success");
@@ -474,6 +498,11 @@ async function bootstrapApp() {
 
   els.snippetForm.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const trigger = els.snippetTrigger.value.trim();
+    if (!trigger) {
+      showBanner("Enter a trigger for the snippet.", "warn");
+      return;
+    }
     const deviceId = await store.getOrCreateDeviceId();
     const existingId = els.snippetId.value.trim();
     const prev = existingId ? await store.getSnippet(existingId) : null;
@@ -481,7 +510,7 @@ async function bootstrapApp() {
     const candidate = normalizeSnippet(
       {
         id: existingId || undefined,
-        trigger: els.snippetTrigger.value.trim(),
+        trigger,
         replacement: els.snippetReplacement.value,
         boundary: els.snippetBoundary.value,
         case_mode: els.snippetCaseMode.value,
@@ -586,9 +615,14 @@ async function bootstrapApp() {
   });
   els.sandboxUndoEnabled.addEventListener("change", async () => {
     const current = await store.getPreferences();
-    current.undo_on_backspace = els.sandboxUndoEnabled.checked;
-    await store.savePreferences(current, { recordOutbox: true });
-    adapter.setPreferences(current);
+    const deviceId = await store.getOrCreateDeviceId();
+    const next = {
+      ...current,
+      undo_on_backspace: els.sandboxUndoEnabled.checked,
+      updated_at: nextHlc(current.updated_at, Date.now(), deviceId),
+    };
+    await store.savePreferences(next, { recordOutbox: true });
+    await refreshAllViews();
   });
   els.sandboxResetBtn.addEventListener("click", () => {
     els.sandboxInput.value = "";
@@ -601,25 +635,23 @@ async function bootstrapApp() {
     if (!trigger) {
       return;
     }
-    const res = adapter.expandByTrigger(trigger, { clipboardText: els.sandboxClipboard.value });
+    const clipboardText = els.sandboxClipboard.value;
+    const res = tryToExpand(() => adapter.expandByTrigger(trigger, { clipboardText }));
+    if (res === undefined) {
+      return;
+    }
     if (!res) {
       appendSandboxLog(`Direct picker "${trigger}" suppressed (paused, secure field, or excluded).`);
       return;
     }
-    const val = els.sandboxInput.value;
-    const pos = els.sandboxInput.selectionStart ?? val.length;
-    els.sandboxInput.value = val.slice(0, pos) + res.text + val.slice(pos);
-    const insertedLen = res.text.length;
-    const backChars = splitGraphemes(res.text)
-      .slice(Math.max(0, splitGraphemes(res.text).length - res.cursor_back_graphemes))
-      .join("").length;
-    const caretPos = pos + insertedLen - backChars;
     els.sandboxInput.focus();
-    els.sandboxInput.selectionStart = els.sandboxInput.selectionEnd = caretPos;
+    applyGraphemeReplacementAtCaret(els.sandboxInput, 0, res.text, res.cursor_back_graphemes);
     appendSandboxLog(`Picker inserted "${trigger}" -> "${res.text}"`);
   });
 
-  function applyGraphemeReplacementAtCaret(textarea, deleteGraphemes, insertText, cursorBackGraphemes) {
+  function applyGraphemeReplacementAtCaret(textarea, deleteGraphemes, text, cursorBackGraphemes) {
+    // A text area keeps a line break as a single character.
+    const insertText = text.replace(/\r\n?/g, "\n");
     const caret = textarea.selectionStart ?? textarea.value.length;
     const before = textarea.value.slice(0, caret);
     const after = textarea.value.slice(caret);
@@ -637,57 +669,65 @@ async function bootstrapApp() {
     textarea.selectionStart = textarea.selectionEnd = nextCaret;
   }
 
+  const textBeforeCaret = () => els.sandboxInput.value.slice(0, els.sandboxInput.selectionStart);
+  /** What the engine has seen. If the text before the caret is something else, the caret was moved. */
+  let knownText = "";
+
+  function processSandboxText(text) {
+    if (textBeforeCaret() !== knownText + text) {
+      adapter.resetContext();
+    }
+    // Text that arrives in one piece, such as a suggestion, only expands if it ends with a trigger.
+    const clipboardText = els.sandboxClipboard.value;
+    const action = tryToExpand(() => adapter.processChar(text, { clipboardText }));
+    if (action) {
+      applyGraphemeReplacementAtCaret(
+        els.sandboxInput,
+        action.delete_graphemes,
+        action.insert_text,
+        action.cursor_back_graphemes,
+      );
+      appendSandboxLog(`Expanded "${action.trigger}" -> "${action.insert_text}"`);
+    }
+    knownText = textBeforeCaret();
+  }
+
+  function processSandboxBackspace() {
+    if (textBeforeCaret() !== splitGraphemes(knownText).slice(0, -1).join("")) {
+      adapter.resetContext();
+    }
+    const undo = adapter.processBackspace();
+    if (undo) {
+      applyGraphemeReplacementAtCaret(els.sandboxInput, undo.delete_graphemes, undo.restore_text, 0);
+      appendSandboxLog(`Undo on Backspace -> restored "${undo.restore_text}"`);
+    }
+    knownText = textBeforeCaret();
+  }
+
   let isComposing = false;
   els.sandboxInput.addEventListener("compositionstart", () => {
     isComposing = true;
   });
   els.sandboxInput.addEventListener("compositionend", (event) => {
     isComposing = false;
-    const text = event.data || "";
-    for (const ch of splitGraphemes(text)) {
-      const action = adapter.processChar(ch, { clipboardText: els.sandboxClipboard.value });
-      if (action) {
-        applyGraphemeReplacementAtCaret(
-          els.sandboxInput,
-          action.delete_graphemes,
-          action.insert_text,
-          action.cursor_back_graphemes,
-        );
-        appendSandboxLog(`Expanded "${action.trigger}" -> "${action.insert_text}"`);
-      }
+    if (event.data) {
+      processSandboxText(event.data);
     }
   });
 
   els.sandboxInput.addEventListener("input", (event) => {
-    if (isComposing || event.isComposing) {
+    if (isComposing || event.isComposing || event.inputType === "insertCompositionText") {
       return;
     }
     if (event.inputType === "deleteContentBackward") {
-      const undo = adapter.processBackspace();
-      if (undo) {
-        applyGraphemeReplacementAtCaret(els.sandboxInput, undo.delete_graphemes, undo.restore_text, 0);
-        appendSandboxLog(`Undo on Backspace -> restored "${undo.restore_text}"`);
-      }
-      return;
-    }
-
-    const inserted =
-      event.inputType === "insertLineBreak" ? "\n" : typeof event.data === "string" ? event.data : "";
-    if (!inserted) {
+      processSandboxBackspace();
+    } else if (event.inputType === "insertLineBreak") {
+      processSandboxText("\n");
+    } else if (event.inputType === "insertText" && event.data) {
+      processSandboxText(event.data);
+    } else {
       adapter.resetContext();
-      return;
-    }
-    for (const ch of Array.from(inserted)) {
-      const action = adapter.processChar(ch, { clipboardText: els.sandboxClipboard.value });
-      if (action) {
-        applyGraphemeReplacementAtCaret(
-          els.sandboxInput,
-          action.delete_graphemes,
-          action.insert_text,
-          action.cursor_back_graphemes,
-        );
-        appendSandboxLog(`Expanded "${action.trigger}" -> "${action.insert_text}"`);
-      }
+      knownText = textBeforeCaret();
     }
   });
 
@@ -764,7 +804,7 @@ async function bootstrapApp() {
       showBanner(
         res.compacted
           ? `Compacted deltas into encrypted snapshot epoch ${res.syncEpoch}.`
-          : "No remote manifest exists yet; run Sync Now first.",
+          : "Another device compacted at the same moment, so there was nothing left to compact.",
         res.compacted ? "success" : "info",
       );
     } catch (err) {
@@ -780,23 +820,19 @@ async function bootstrapApp() {
     els.deleteConfirmBox.classList.add("hidden");
   });
   els.confirmDeleteBtn.addEventListener("click", async () => {
-    const tok = session.accessToken;
-    session.accessToken = null;
-    session.accountSub = null;
-    els.e2eePassphrase.value = "";
-    zeroizeBytes(new Uint8Array(32));
     try {
-      await syncClient.deleteAccountAndCloudData({
-        accessToken: tok,
+      const result = await syncClient.deleteAccountAndCloudData({
+        accessToken: session.accessToken,
         revokeFn: (token) => revokeOAuthToken(token, window.fetch.bind(window)),
       });
+      // Until the deletion has succeeded, the session is needed to try again.
+      session.accessToken = null;
+      session.accountSub = null;
+      els.e2eePassphrase.value = "";
       els.deleteConfirmBox.classList.add("hidden");
       resetEditor();
       await refreshAllViews();
-      showBanner(
-        "Permanently deleted local IndexedDB vault, revoked OAuth session, and wiped Drive appDataFolder data.",
-        "success",
-      );
+      showBanner(describeDeletion(result), result.revokedToken ? "success" : "warn");
     } catch (err) {
       showBanner(`Data deletion encountered an error: ${err.message}`, "error");
     }

@@ -85,8 +85,14 @@ data class SyncSummary(
     val syncEpoch: Long,
 )
 
+/** Thrown by [TextExpanderBridge.syncWithGoogleDrive] when this build cannot sync. */
+class DriveSyncUnavailableException : IllegalStateException("Sync is not available in this version")
+
 interface TextExpanderBridge {
     val backendKind: String
+
+    /** Whether [syncWithGoogleDrive] can sync with Google Drive in this build. */
+    val supportsDriveSync: Boolean
     fun listSnippets(includeDeleted: Boolean = false): List<SnippetRecord>
     fun upsertSnippet(snippet: SnippetRecord, nowMs: Long = System.currentTimeMillis()): SnippetRecord
     fun deleteSnippet(id: String, nowMs: Long = System.currentTimeMillis()): Boolean
@@ -98,9 +104,22 @@ interface TextExpanderBridge {
     fun setActiveApp(packageName: String?)
     fun setFormFactor(formFactor: AndroidFormFactor)
     fun resetContext()
-    fun processChar(ch: Char, nowMs: Long = System.currentTimeMillis(), clipboardText: String? = null): ExpansionResult?
+
+    /**
+     * Feeds one typed character to the engine; it can take two UTF-16 units, as most emoji do. [clipboard] is called
+     * only when the snippet being expanded contains `{{clipboard}}`, so ordinary typing never reads the clipboard.
+     */
+    fun processChar(ch: String, nowMs: Long = System.currentTimeMillis(), clipboard: (() -> String?)? = null): ExpansionResult?
+
+    fun processChar(ch: Char, nowMs: Long = System.currentTimeMillis(), clipboard: (() -> String?)? = null): ExpansionResult? =
+        processChar(ch.toString(), nowMs, clipboard)
+
     fun processBackspace(): UndoResult?
-    fun expandByTrigger(trigger: String, clipboardText: String? = null): ExpansionResult?
+
+    /** Expands the snippet with this trigger. [clipboard] is called only when that snippet contains `{{clipboard}}`. */
+    fun expandByTrigger(trigger: String, clipboard: (() -> String?)? = null): ExpansionResult?
+
+    /** Throws [DriveSyncUnavailableException] when [supportsDriveSync] is false. */
     fun syncWithGoogleDrive(accessToken: String, accountSub: String, passphrase: String?): SyncSummary
     fun deleteAccountAndAllData(accessToken: String?): Boolean
 }
@@ -119,6 +138,8 @@ class FallbackLocalEngineBridge(
 ) : TextExpanderBridge {
 
     override val backendKind: String = "kotlin-local-fallback"
+
+    override val supportsDriveSync: Boolean = false
 
     private val snippets = LinkedHashMap<String, SnippetRecord>()
     private val conflicts = mutableListOf<ConflictEntry>()
@@ -195,20 +216,21 @@ class FallbackLocalEngineBridge(
         lastUndo = null
     }
 
-    override fun processChar(ch: Char, nowMs: Long, clipboardText: String?): ExpansionResult? {
+    override fun processChar(ch: String, nowMs: Long, clipboard: (() -> String?)?): ExpansionResult? {
         if (paused || secureField) {
             resetContext()
             return null
         }
 
         lastUndo = null
-        buffer.add(ch.toString())
+        buffer.add(ch)
         while (buffer.size > MAX_BUFFER_GRAPHEMES) {
             buffer.removeAt(0)
         }
 
         val hay = buffer.joinToString("")
-        val isDelim = delimiterChars.contains(ch)
+        // Delimiters are single characters, so a character of two UTF-16 units is never one.
+        val isDelim = ch.length == 1 && delimiterChars.contains(ch[0])
         val sorted = snippets.values
             .filter { it.enabled && !it.deleted && it.trigger.isNotEmpty() && !isExcluded(it) }
             .sortedWith(compareByDescending<SnippetRecord> { countGraphemes(it.trigger) }.thenBy { it.trigger })
@@ -219,7 +241,8 @@ class FallbackLocalEngineBridge(
                     Triple(s, it.second, null)
                 }
                 TriggerBoundaryMode.DELIMITER -> matchSuffix(hay, s.trigger, s.caseMode)?.let { (prefix, raw) ->
-                    if (isPrecededByBoundary(prefix)) Triple(s, raw, null) else null
+                    // Strict whitespace/start only — punctuation must not arm Delimiter.
+                    if (isPrecededByWhitespaceOrStart(prefix)) Triple(s, raw, null) else null
                 }
                 TriggerBoundaryMode.WORD_BOUNDARY -> {
                     if (!isDelim) {
@@ -234,15 +257,35 @@ class FallbackLocalEngineBridge(
             } ?: continue
 
             val (snippet, matchedRaw, trailingDelim) = match
-            val (rendered, cursorBack) = evaluateMacros(snippet.replacement, clipboardText)
+            val (rendered, cursorBack) = evaluateMacros(snippet.replacement, clipboard)
             var insertText = applyCaseMode(rendered, matchedRaw, snippet.caseMode)
             var originalTyped = matchedRaw
+            var caretBack = cursorBack
             if (trailingDelim != null) {
                 insertText += trailingDelim
                 originalTyped += trailingDelim
+                // The delimiter goes to the end, so a caret placed with `$|` has to move back over it too.
+                if (cursorBack > 0) {
+                    caretBack += 1
+                }
             }
 
+            // Seed buffer with post-expansion caret context so Delimiter does not re-fire mid-phrase.
+            val dropCount = originalTyped.length
+            val prefixBeforeMatch = if (hay.length >= dropCount) hay.dropLast(dropCount) else ""
+            val insertedBeforeCursor = run {
+                val graphemes = splitGraphemes(insertText)
+                val keep = (graphemes.size - caretBack).coerceAtLeast(0)
+                graphemes.take(keep).joinToString("")
+            }
+            val combined = prefixBeforeMatch + insertedBeforeCursor
             buffer.clear()
+            for (grapheme in splitGraphemes(combined)) {
+                buffer.add(grapheme)
+            }
+            while (buffer.size > MAX_BUFFER_GRAPHEMES) {
+                buffer.removeAt(0)
+            }
             if (cursorBack == 0) {
                 lastUndo = Pair(countGraphemes(insertText), originalTyped)
             }
@@ -252,7 +295,7 @@ class FallbackLocalEngineBridge(
                 trigger = snippet.trigger,
                 deleteGraphemes = countGraphemes(originalTyped),
                 insertText = insertText,
-                cursorBackGraphemes = cursorBack,
+                cursorBackGraphemes = caretBack,
             )
         }
         return null
@@ -278,7 +321,7 @@ class FallbackLocalEngineBridge(
         return null
     }
 
-    override fun expandByTrigger(trigger: String, clipboardText: String?): ExpansionResult? {
+    override fun expandByTrigger(trigger: String, clipboard: (() -> String?)?): ExpansionResult? {
         if (trigger.isEmpty() || secureField) return null
         val found = snippets.values.firstOrNull { s ->
             s.enabled && !s.deleted && !isExcluded(s) && when (s.caseMode) {
@@ -288,7 +331,7 @@ class FallbackLocalEngineBridge(
             }
         } ?: return null
 
-        val (rendered, cursorBack) = evaluateMacros(found.replacement, clipboardText)
+        val (rendered, cursorBack) = evaluateMacros(found.replacement, clipboard)
         return ExpansionResult(
             snippetId = found.id,
             trigger = found.trigger,
@@ -303,11 +346,9 @@ class FallbackLocalEngineBridge(
         accountSub: String,
         passphrase: String?,
     ): SyncSummary {
-        require(accessToken.isNotBlank() && accountSub.isNotBlank()) {
-            "Valid OAuth token and OpenID subject are required for Drive sync"
-        }
-        // Native UniFFI (`TextExpanderCore.syncWithGoogleDrive`) handles binary Drive v3 transport & E2EE.
-        return SyncSummary(0, 0, 0, conflicts.size, 1L)
+        // This Kotlin engine has no Drive transport, so it must not report a sync that did not happen. The native
+        // UniFFI core (`TextExpanderCore.syncWithGoogleDrive`) does the Drive v3 transport and the E2EE.
+        throw DriveSyncUnavailableException()
     }
 
     override fun deleteAccountAndAllData(accessToken: String?): Boolean {
@@ -330,6 +371,11 @@ class FallbackLocalEngineBridge(
         if (prefix.isEmpty()) return true
         val prev = prefix.last()
         return prev.isWhitespace() || delimiterChars.contains(prev)
+    }
+
+    private fun isPrecededByWhitespaceOrStart(prefix: String): Boolean {
+        if (prefix.isEmpty()) return true
+        return prefix.last().isWhitespace()
     }
 
     private fun matchSuffix(haystack: String, trigger: String, mode: CaseTransformMode): Pair<String, String>? {
@@ -357,10 +403,12 @@ class FallbackLocalEngineBridge(
         return replacement
     }
 
-    private fun evaluateMacros(template: String, clipboardText: String?): Pair<String, Int> {
+    private fun evaluateMacros(template: String, clipboard: (() -> String?)?): Pair<String, Int> {
         val map = snippets.values
             .filter { it.enabled && !it.deleted && it.trigger.isNotEmpty() }
             .associate { it.trigger to it.replacement }
+        // The clipboard is read only if this snippet, or one it includes, uses `{{clipboard}}`, and then only once.
+        val clipboardText = lazy(LazyThreadSafetyMode.NONE) { clipboard?.invoke() }
         val expanded = expandRecursive(template, clipboardText, map, 0, ArrayDeque())
         val tokenIdx = expanded.indexOf(CURSOR_TOKEN)
         if (tokenIdx == -1) return Pair(expanded, 0)
@@ -371,7 +419,7 @@ class FallbackLocalEngineBridge(
 
     private fun expandRecursive(
         input: String,
-        clipboardText: String?,
+        clipboardText: Lazy<String?>,
         byTrigger: Map<String, String>,
         depth: Int,
         stack: ArrayDeque<String>,
@@ -393,7 +441,7 @@ class FallbackLocalEngineBridge(
             when (val token = input.substring(start + 2, end).trim()) {
                 "date" -> out.append(LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE))
                 "time" -> out.append(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")))
-                "clipboard" -> out.append(clipboardText ?: "")
+                "clipboard" -> out.append(clipboardText.value ?: "")
                 else -> if (token.startsWith("snippet:")) {
                     val nestedTrigger = token.removePrefix("snippet:").trim()
                     if (depth >= MAX_MACRO_DEPTH || stack.contains(nestedTrigger)) {
@@ -420,15 +468,21 @@ class FallbackLocalEngineBridge(
         private const val MAX_BUFFER_GRAPHEMES = 64
         private const val CURSOR_TOKEN = "$|"
 
-        fun countGraphemes(text: String): Int {
-            if (text.isEmpty()) return 0
+        fun countGraphemes(text: String): Int = splitGraphemes(text).size
+
+        fun splitGraphemes(text: String): List<String> {
+            if (text.isEmpty()) return emptyList()
             val iter = BreakIterator.getCharacterInstance()
             iter.setText(text)
-            var count = 0
-            while (iter.next() != BreakIterator.DONE) {
-                count += 1
+            val out = mutableListOf<String>()
+            var start = iter.first()
+            var end = iter.next()
+            while (end != BreakIterator.DONE) {
+                out.add(text.substring(start, end))
+                start = end
+                end = iter.next()
             }
-            return count
+            return out
         }
     }
 }

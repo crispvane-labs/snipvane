@@ -13,6 +13,11 @@ use zeroize::Zeroize;
 
 const XCHACHA_NONCE_LEN: usize = 24;
 
+/// Highest accepted Argon2id costs, as in `core/sync`.
+const MAX_MEM_COST_KIB: u32 = 1024 * 1024;
+const MAX_TIME_COST: u32 = 64;
+const MAX_PARALLELISM: u32 = 16;
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct WasmExpansion {
     pub snippet_id: String,
@@ -90,9 +95,6 @@ impl WasmTriggerEngine {
         time_str: &str,
         clipboard_text: Option<String>,
     ) -> Result<Option<String>, String> {
-        let Some(scalar) = ch.chars().next() else {
-            return Ok(None);
-        };
         let ctx = MacroContext {
             date_str: date_str.to_string(),
             time_str: time_str.to_string(),
@@ -101,7 +103,7 @@ impl WasmTriggerEngine {
         };
         let action = self
             .engine
-            .process_char(scalar, now_ms, &ctx)
+            .process_key(ch, now_ms, &ctx)
             .map_err(|e| e.to_string())?;
         match action {
             Some(exp) => {
@@ -279,6 +281,10 @@ pub fn wasm_derive_key_argon2id_inner(
     }
     if salt.len() < 8 {
         return Err("KDF salt must be at least 8 bytes".to_string());
+    }
+    if mem_cost_kib > MAX_MEM_COST_KIB || time_cost > MAX_TIME_COST || parallelism > MAX_PARALLELISM
+    {
+        return Err("the Argon2id costs in the sync manifest are unreasonably high".to_string());
     }
 
     let params = Params::new(mem_cost_kib, time_cost, parallelism, Some(32))
@@ -475,6 +481,28 @@ mod tests {
         let decoded = CompactIndex::decode(&blob).unwrap();
         assert_eq!(decoded.entries().len(), 1);
         assert_eq!(decoded.entries()[0].trigger, ";date");
+    }
+
+    #[test]
+    fn wasm_engine_treats_an_emoji_made_of_several_parts_as_one_key() {
+        let mut s = Snippet::new("👋🏽", "Hello", HlcTimestamp::new(10, 0, "web"));
+        s.boundary = TriggerBoundary::Immediate;
+        let mut engine = WasmTriggerEngine::new_inner("pwa");
+        engine
+            .load_snippets_json_inner(&serde_json::to_string(&[s]).unwrap())
+            .unwrap();
+        let expansion = engine
+            .process_char_json_inner("👋🏽", 1, "", "", None)
+            .unwrap()
+            .expect("the whole emoji completes the trigger");
+        assert!(expansion.contains("Hello"));
+    }
+
+    #[test]
+    fn wasm_key_derivation_refuses_costs_that_would_hang_the_page() {
+        let salt = b"0123456789abcdef";
+        assert!(wasm_derive_key_argon2id_inner("passphrase", salt, 64, 5_000, 1).is_err());
+        assert!(wasm_derive_key_argon2id_inner("passphrase", salt, 4_096, 1, 500).is_err());
     }
 
     #[test]

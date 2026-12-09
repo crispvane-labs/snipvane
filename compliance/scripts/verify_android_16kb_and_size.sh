@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Verifies Android shared libraries for 16 KB ELF alignment and measures AAB download size.
+# Verifies Android shared libraries for devices with 16 KB memory pages, and measures AAB download size.
+# For a directory, verify_android_16kb_elf.py checks every .so file under it: each ELF LOAD segment must be
+# aligned to a multiple of 16 KB (0x4000), and the RELRO region must not share a 16 KB page with writable data
+# or code, which Android would make read-only along with it. The check fails when it finds no .so file.
 # Usage:
 #   ./compliance/scripts/verify_android_16kb_and_size.sh <path-to-so-dir-or-aab> [bundletool.jar]
 
@@ -14,21 +17,12 @@ if [[ -z "${TARGET_PATH}" ]]; then
 fi
 
 if [[ -d "${TARGET_PATH}" ]]; then
-  READELF_BIN="$(command -v llvm-readelf || command -v readelf || true)"
-  if [[ -z "${READELF_BIN}" ]]; then
-    echo "Error: llvm-readelf or readelf not found on PATH." >&2
+  PYTHON_BIN="$(command -v python3 || true)"
+  if [[ -z "${PYTHON_BIN}" ]]; then
+    echo "Error: python3 not found on PATH." >&2
     exit 1
   fi
-  echo "Checking 16 KB (2**14 / 0x4000) ELF LOAD segment alignment under ${TARGET_PATH}..."
-  while IFS= read -r -d '' so_file; do
-    align_output="$("${READELF_BIN}" -l "${so_file}" | grep -E "LOAD" || true)"
-    if ! grep -Eq "(0x4000|2\*\*14|16384)" <<< "${align_output}"; then
-      echo "FAILED 16 KB alignment check: ${so_file}" >&2
-      exit 1
-    fi
-    echo "OK: ${so_file}"
-  done < <(find "${TARGET_PATH}" -type f -name "*.so" -print0)
-  exit 0
+  exec "${PYTHON_BIN}" "$(dirname "${BASH_SOURCE[0]}")/verify_android_16kb_elf.py" "${TARGET_PATH}"
 fi
 
 if [[ -f "${TARGET_PATH}" && "${TARGET_PATH}" == *.aab ]]; then

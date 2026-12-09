@@ -116,6 +116,7 @@ export function getBrowserApi(override = null) {
     runtime: {
       sendMessage: (msg) => promisifyCall(raw.runtime.sendMessage, raw.runtime, msg),
       openOptionsPage: () => promisifyCall(raw.runtime.openOptionsPage, raw.runtime),
+      getURL: (path) => raw.runtime.getURL(path),
       onMessage: raw.runtime?.onMessage,
       onInstalled: raw.runtime?.onInstalled,
       onStartup: raw.runtime?.onStartup,
@@ -290,6 +291,7 @@ export function createMockBrowserApi({
         return lastResult;
       },
       async openOptionsPage() {},
+      getURL: (path) => `chrome-extension://mock-extension/${path}`,
       onMessage: {
         addListener(fn) {
           messageListeners.add(fn);

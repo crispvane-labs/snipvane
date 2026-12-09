@@ -20,6 +20,8 @@ use thiserror::Error;
 pub enum EngineError {
     #[error("macro nesting exceeded maximum depth ({max_depth}) for trigger `{trigger}`")]
     MacroRecursionLimit { trigger: String, max_depth: usize },
+    #[error("the replacement would insert too much text")]
+    ExpansionTooLarge,
 }
 
 #[cfg(test)]
@@ -169,6 +171,57 @@ mod tests {
             PlatformKind::from_str_lossy("AluminiumOS"),
             PlatformKind::GoogleBook
         );
+    }
+
+    #[test]
+    fn delimiter_requires_whitespace_or_start_and_seeds_buffer_after_expand() {
+        let mut engine = TriggerEngine::new(UserPreferences::default());
+        let mut snippet = Snippet::new("jj", "Alex Citizen", test_hlc(100, "dev-a"));
+        snippet.boundary = TriggerBoundary::Delimiter;
+        engine.load_snippets(vec![snippet]);
+
+        let ctx = MacroContext::default();
+
+        // Start-of-buffer and whitespace-preceded triggers expand.
+        engine.process_char('j', 1, &ctx).unwrap();
+        let hit = engine.process_char('j', 2, &ctx).unwrap().unwrap();
+        assert_eq!(hit.insert_text, "Alex Citizen");
+
+        // After expansion, typing the trigger again without a space must not re-fire.
+        engine.process_char('j', 3, &ctx).unwrap();
+        assert!(engine.process_char('j', 4, &ctx).unwrap().is_none());
+
+        engine.reset_context();
+        for (i, ch) in "Hi jj".chars().enumerate() {
+            let res = engine.process_char(ch, 10 + i as u64, &ctx).unwrap();
+            if i + 1 == 5 {
+                assert_eq!(res.unwrap().insert_text, "Alex Citizen");
+            } else {
+                assert!(res.is_none());
+            }
+        }
+
+        // Punctuation is not a Delimiter leading boundary (URLs / dotted phrases).
+        engine.reset_context();
+        for (i, ch) in "hello.jj".chars().enumerate() {
+            assert!(
+                engine
+                    .process_char(ch, 100 + i as u64, &ctx)
+                    .unwrap()
+                    .is_none(),
+                "unexpected expansion at index {i}"
+            );
+        }
+        engine.reset_context();
+        for (i, ch) in "https://jj".chars().enumerate() {
+            assert!(
+                engine
+                    .process_char(ch, 200 + i as u64, &ctx)
+                    .unwrap()
+                    .is_none(),
+                "unexpected expansion at index {i}"
+            );
+        }
     }
 
     #[test]

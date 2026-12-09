@@ -226,7 +226,7 @@ mod tests {
                     HostEventOutcome::Expanded {
                         trigger: ";long".to_string(),
                         used_clipboard: true,
-                        cursor_back_graphemes: 4,
+                        cursor_back_graphemes: 5,
                     }
                 );
             }
@@ -237,7 +237,7 @@ mod tests {
         );
         assert_eq!(host.sink().restored_clipboards, vec!["KEEP_ME".to_string()]);
         assert_eq!(host.sink().clipboard.as_deref(), Some("KEEP_ME"));
-        let expected_caret = "Line one is definitely long enough for paste\nLine two  ".len();
+        let expected_caret = "Line one is definitely long enough for paste\nLine two ".len();
         assert_eq!(host.sink().caret_grapheme, expected_caret);
 
         // Secure field, screen lock, and blocked security app suppress all matching.
@@ -441,5 +441,46 @@ mod tests {
 
         let wipe = send(DesktopIpcRequest::WipeLocalVault);
         assert_eq!(wipe["data"]["wiped"], true);
+        let left_over = send(DesktopIpcRequest::ListSnippets {
+            include_deleted: true,
+        });
+        assert_eq!(left_over["data"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn sign_in_survives_other_connections_to_the_callback_port() {
+        use std::net::TcpStream;
+
+        let session = LoopbackOAuthSession::start("client").unwrap();
+        let address = session
+            .redirect_uri()
+            .trim_start_matches("http://")
+            .trim_end_matches("/callback")
+            .to_string();
+        let state = session.state().to_string();
+        let browser = std::thread::spawn(move || {
+            // Browsers open connections ahead of time and ask for an icon, and other programs can use the port too.
+            drop(TcpStream::connect(&address).unwrap());
+            for request in [
+                "GET /favicon.ico",
+                "GET /callback?error=x",
+                "GET /callback?code=x&state=y",
+            ] {
+                let mut stream = TcpStream::connect(&address).unwrap();
+                write!(stream, "{request} HTTP/1.1\r\nHost: {address}\r\n\r\n").unwrap();
+                let _ = stream.read_to_end(&mut Vec::new());
+            }
+            let mut stream = TcpStream::connect(&address).unwrap();
+            write!(stream, "GET /callback?code=the-code&").unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            write!(stream, "state={state} HTTP/1.1\r\nHost: {address}\r\n\r\n").unwrap();
+            let mut reply = String::new();
+            stream.read_to_string(&mut reply).unwrap();
+            reply
+        });
+
+        let result = session.wait_for_callback(Duration::from_secs(5)).unwrap();
+        assert_eq!(result.code, "the-code");
+        assert!(browser.join().unwrap().starts_with("HTTP/1.1 200 OK"));
     }
 }

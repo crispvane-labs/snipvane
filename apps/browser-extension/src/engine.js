@@ -1,6 +1,9 @@
 import { DEFAULT_DELIMITER_CHARS } from "./vault-store.js";
 
 export const MAX_MACRO_DEPTH = 5;
+// Snippets that contain each other several times grow quickly, and the text is built while the user is typing.
+const MAX_NESTED_REFERENCES = 1000;
+const MAX_EXPANDED_LENGTH = 4 * 1024 * 1024;
 const MAX_RING_BUFFER_GRAPHEMES = 64;
 const CURSOR_TOKEN = "$|";
 
@@ -43,6 +46,14 @@ function isPrecededByBoundary(prefix, delimiterChars) {
   return isWhitespaceChar(prev) || delimiterChars.includes(prev);
 }
 
+function isPrecededByWhitespaceOrStart(prefix) {
+  const graphemes = splitGraphemes(prefix);
+  if (graphemes.length === 0) {
+    return true;
+  }
+  return isWhitespaceChar(graphemes[graphemes.length - 1]);
+}
+
 function matchSuffix(haystack, trigger, caseMode) {
   if (caseMode === "Exact") {
     if (!haystack.endsWith(trigger)) {
@@ -70,26 +81,20 @@ function matchSuffix(haystack, trigger, caseMode) {
   };
 }
 
-function applyCaseMode(replacement, typedTrigger, caseMode) {
+function applyCaseMode(rendered, typedTrigger, caseMode) {
   if (caseMode !== "PropagateCase") {
-    return replacement;
+    return;
   }
   const letters = Array.from(typedTrigger).filter(isLetter);
-  if (letters.length === 0) {
-    return replacement;
+  const isUpper = (ch) => ch === ch.toUpperCase() && ch !== ch.toLowerCase();
+  if (letters.length > 1 && letters.every(isUpper)) {
+    rendered.beforeCaret = rendered.beforeCaret.toUpperCase();
+    rendered.afterCaret = rendered.afterCaret?.toUpperCase() ?? null;
+  } else if (letters.length > 0 && isUpper(letters[0])) {
+    const part = rendered.beforeCaret || !rendered.afterCaret ? "beforeCaret" : "afterCaret";
+    const [first = ""] = rendered[part];
+    rendered[part] = first.toUpperCase() + rendered[part].slice(first.length);
   }
-  const allUpper = letters.every((ch) => ch === ch.toUpperCase() && ch !== ch.toLowerCase());
-  if (allUpper && letters.length > 1) {
-    return replacement.toUpperCase();
-  }
-  const first = letters[0];
-  if (first === first.toUpperCase() && first !== first.toLowerCase()) {
-    const repChars = Array.from(replacement);
-    if (repChars.length > 0) {
-      return repChars[0].toUpperCase() + repChars.slice(1).join("");
-    }
-  }
-  return replacement;
 }
 
 export function formatLocalDate(now = new Date()) {
@@ -105,71 +110,86 @@ export function formatLocalTime(now = new Date()) {
   return `${hours}:${minutes}`;
 }
 
-function expandRecursive(template, ctx, snippetsByTrigger, depth, stack) {
-  let out = "";
-  let cursor = 0;
+/**
+ * Fills in the macros of a replacement. The result is split where `$|` puts the caret. Without one, `afterCaret` is null
+ * and the caret stays at the end.
+ */
+function renderReplacement(template, ctx, snippetsByTrigger) {
+  const rendered = { beforeCaret: "", afterCaret: null };
+  const openTriggers = [];
+  let nestedReferences = 0;
 
-  while (true) {
-    const start = template.indexOf("{{", cursor);
-    if (start === -1) {
-      out += template.slice(cursor);
-      return out;
+  /** Adds text as it is. In text from the clipboard, `$|` means nothing. */
+  function push(text) {
+    const length = rendered.beforeCaret.length + (rendered.afterCaret?.length ?? 0) + text.length;
+    if (length > MAX_EXPANDED_LENGTH) {
+      throw new Error("The expanded text is too large");
     }
-    out += template.slice(cursor, start);
-
-    const end = template.indexOf("}}", start + 2);
-    if (end === -1) {
-      out += template.slice(start);
-      return out;
-    }
-
-    const token = template.slice(start + 2, end).trim();
-    if (token === "date") {
-      out += ctx.dateStr;
-    } else if (token === "time") {
-      out += ctx.timeStr;
-    } else if (token === "clipboard") {
-      out += ctx.clipboardText ?? "";
-    } else if (token.startsWith("snippet:")) {
-      const nestedTrigger = token.slice("snippet:".length).trim();
-      if (depth >= MAX_MACRO_DEPTH || stack.includes(nestedTrigger)) {
-        throw new Error(`Macro recursion limit (${MAX_MACRO_DEPTH}) hit for '${nestedTrigger}'`);
-      }
-      if (snippetsByTrigger.has(nestedTrigger)) {
-        stack.push(nestedTrigger);
-        out += expandRecursive(
-          snippetsByTrigger.get(nestedTrigger),
-          ctx,
-          snippetsByTrigger,
-          depth + 1,
-          stack,
-        );
-        stack.pop();
-      } else {
-        out += template.slice(start, end + 2);
-      }
-    } else {
-      out += template.slice(start, end + 2);
-    }
-
-    cursor = end + 2;
+    rendered[rendered.afterCaret === null ? "beforeCaret" : "afterCaret"] += text;
   }
+
+  /** Adds text written in a snippet. The first `$|` places the caret, and any others are dropped. */
+  function pushTemplateText(text) {
+    text.split(CURSOR_TOKEN).forEach((part, index) => {
+      if (index > 0) {
+        rendered.afterCaret ??= "";
+      }
+      push(part);
+    });
+  }
+
+  function expandNested(trigger, tag) {
+    if (openTriggers.length >= MAX_MACRO_DEPTH || openTriggers.includes(trigger)) {
+      throw new Error(`Macro recursion limit (${MAX_MACRO_DEPTH}) hit for '${trigger}'`);
+    }
+    nestedReferences += 1;
+    if (nestedReferences > MAX_NESTED_REFERENCES) {
+      throw new Error("The expanded text is too large");
+    }
+    if (!snippetsByTrigger.has(trigger)) {
+      pushTemplateText(tag);
+      return;
+    }
+    openTriggers.push(trigger);
+    expand(snippetsByTrigger.get(trigger));
+    openTriggers.pop();
+  }
+
+  function expand(input) {
+    let cursor = 0;
+    while (true) {
+      const start = input.indexOf("{{", cursor);
+      const end = start === -1 ? -1 : input.indexOf("}}", start + 2);
+      if (end === -1) {
+        pushTemplateText(input.slice(cursor));
+        return;
+      }
+      pushTemplateText(input.slice(cursor, start));
+      cursor = end + 2;
+
+      const token = input.slice(start + 2, end).trim();
+      if (token === "date") {
+        push(ctx.dateStr);
+      } else if (token === "time") {
+        push(ctx.timeStr);
+      } else if (token === "clipboard") {
+        push(ctx.clipboardText ?? "");
+      } else if (token.startsWith("snippet:")) {
+        expandNested(token.slice("snippet:".length).trim(), input.slice(start, cursor));
+      } else {
+        pushTemplateText(input.slice(start, cursor));
+      }
+    }
+  }
+
+  expand(template);
+  return rendered;
 }
 
-function evaluateMacros(template, ctx, snippetsByTrigger) {
-  const rendered = expandRecursive(template, ctx, snippetsByTrigger, 0, []);
-  const tokenIdx = rendered.indexOf(CURSOR_TOKEN);
-  if (tokenIdx === -1) {
-    return { text: rendered, cursor_back_graphemes: 0 };
-  }
-  const prefix = rendered.slice(0, tokenIdx);
-  const cleanedSuffix = rendered
-    .slice(tokenIdx + CURSOR_TOKEN.length)
-    .split(CURSOR_TOKEN)
-    .join("");
+function toExpandedOutput({ beforeCaret, afterCaret }) {
   return {
-    text: prefix + cleanedSuffix,
-    cursor_back_graphemes: splitGraphemes(cleanedSuffix).length,
+    text: beforeCaret + (afterCaret ?? ""),
+    cursor_back_graphemes: splitGraphemes(afterCaret).length,
   };
 }
 
@@ -196,6 +216,9 @@ export function createExtensionEngine({
     global_app_exclusions: [],
     delimiter_chars: DEFAULT_DELIMITER_CHARS,
   };
+  if (preferences && typeof wasmEngine?.set_preferences_json === "function") {
+    wasmEngine.set_preferences_json(JSON.stringify(preferences));
+  }
   let snippets = [];
   let snippetsByTrigger = new Map();
   let ringBuffer = [];
@@ -225,6 +248,61 @@ export function createExtensionEngine({
       }
     }
     return false;
+  }
+
+  function isAvailable(snippet) {
+    return snippet.enabled !== false && !snippet.deleted && !isSnippetExcluded(snippet);
+  }
+
+  /**
+   * Finds the snippet completed by the last character. The longest trigger wins. Between triggers of the same length, the
+   * one spelled exactly as typed beats one that only matches when case is ignored.
+   */
+  function findMatch() {
+    const delimiters = currentPrefs.delimiter_chars ?? DEFAULT_DELIMITER_CHARS;
+    const last = ringBuffer[ringBuffer.length - 1];
+    const typed = ringBuffer.join("");
+    const typedBeforeLast = typed.slice(0, typed.length - last.length);
+
+    let best = null;
+    for (const snippet of snippets) {
+      if (best && Array.from(snippet.trigger).length < Array.from(best.snippet.trigger).length) {
+        break;
+      }
+      if (!snippet.trigger || !isAvailable(snippet)) {
+        continue;
+      }
+      const isCompletedByDelimiter = !["Immediate", "Delimiter"].includes(snippet.boundary);
+      if (isCompletedByDelimiter && !delimiters.includes(last)) {
+        continue;
+      }
+      const hit = matchSuffix(
+        isCompletedByDelimiter ? typedBeforeLast : typed,
+        snippet.trigger,
+        snippet.case_mode,
+      );
+      if (!hit) {
+        continue;
+      }
+      if (snippet.boundary === "Delimiter") {
+        // Strict whitespace/start only — punctuation must not arm Delimiter.
+        if (!isPrecededByWhitespaceOrStart(hit.prefix)) {
+          continue;
+        }
+      } else if (snippet.boundary !== "Immediate" && !isPrecededByBoundary(hit.prefix, delimiters)) {
+        continue;
+      }
+      const match = {
+        snippet,
+        matchedRaw: hit.matchedRaw,
+        trailingDelim: isCompletedByDelimiter ? last : "",
+      };
+      if (hit.matchedRaw === snippet.trigger) {
+        return match;
+      }
+      best ??= match;
+    }
+    return best;
   }
 
   function resetLocalBuffer() {
@@ -323,6 +401,9 @@ export function createExtensionEngine({
         resetLocalBuffer();
         return null;
       }
+      if (!ch) {
+        return null;
+      }
 
       lastUndo = null;
       ringBuffer.push(...splitGraphemes(ch));
@@ -330,70 +411,37 @@ export function createExtensionEngine({
         ringBuffer = ringBuffer.slice(ringBuffer.length - MAX_RING_BUFFER_GRAPHEMES);
       }
 
-      const buf = ringBuffer.join("");
-      const delimiters = currentPrefs.delimiter_chars ?? DEFAULT_DELIMITER_CHARS;
-      const isDelimiter = delimiters.includes(ch);
-
-      let matched = null;
-      for (const snippet of snippets) {
-        if (snippet.enabled === false || snippet.deleted || !snippet.trigger) {
-          continue;
-        }
-        if (isSnippetExcluded(snippet)) {
-          continue;
-        }
-
-        if (snippet.boundary === "Immediate") {
-          const hit = matchSuffix(buf, snippet.trigger, snippet.case_mode);
-          if (hit) {
-            matched = { snippet, matchedRaw: hit.matchedRaw, trailingDelim: null };
-            break;
-          }
-        } else if (snippet.boundary === "Delimiter") {
-          const hit = matchSuffix(buf, snippet.trigger, snippet.case_mode);
-          if (hit && isPrecededByBoundary(hit.prefix, delimiters)) {
-            matched = { snippet, matchedRaw: hit.matchedRaw, trailingDelim: null };
-            break;
-          }
-        } else {
-          if (!isDelimiter) {
-            continue;
-          }
-          const bufChars = Array.from(buf);
-          const withoutDelim = bufChars.slice(0, bufChars.length - 1).join("");
-          const hit = matchSuffix(withoutDelim, snippet.trigger, snippet.case_mode);
-          if (hit && isPrecededByBoundary(hit.prefix, delimiters)) {
-            matched = { snippet, matchedRaw: hit.matchedRaw, trailingDelim: ch };
-            break;
-          }
-        }
-      }
-
+      const matched = findMatch();
       if (!matched) {
         return null;
       }
 
-      const expanded = evaluateMacros(
+      const rendered = renderReplacement(
         matched.snippet.replacement,
         { dateStr: dStr, timeStr: tStr, clipboardText },
         snippetsByTrigger,
       );
-      let insertText = applyCaseMode(expanded.text, matched.matchedRaw, matched.snippet.case_mode);
-      let originalTyped = matched.matchedRaw;
-      if (matched.trailingDelim !== null) {
-        insertText += matched.trailingDelim;
-        originalTyped += matched.trailingDelim;
-      }
+      applyCaseMode(rendered, matched.matchedRaw, matched.snippet.case_mode);
+      // The delimiter goes to the end, so the caret has to move back over it too.
+      rendered[rendered.afterCaret === null ? "beforeCaret" : "afterCaret"] += matched.trailingDelim;
+      const { text: insertText, cursor_back_graphemes } = toExpandedOutput(rendered);
+      const originalTyped = matched.matchedRaw + matched.trailingDelim;
 
       const action = {
         snippet_id: matched.snippet.id,
         trigger: matched.snippet.trigger,
         delete_graphemes: splitGraphemes(originalTyped).length,
         insert_text: insertText,
-        cursor_back_graphemes: expanded.cursor_back_graphemes,
+        cursor_back_graphemes,
       };
 
-      ringBuffer = [];
+      // Seed buffer with post-expansion caret context so Delimiter does not re-fire mid-phrase.
+      const dropCount = splitGraphemes(originalTyped).length;
+      const prefixBeforeMatch = ringBuffer.slice(0, Math.max(0, ringBuffer.length - dropCount)).join("");
+      const insertGraphemes = splitGraphemes(insertText);
+      const keep = Math.max(0, insertGraphemes.length - cursor_back_graphemes);
+      const combined = prefixBeforeMatch + insertGraphemes.slice(0, keep).join("");
+      ringBuffer = splitGraphemes(combined).slice(-MAX_RING_BUFFER_GRAPHEMES);
       if (currentPrefs.undo_on_backspace !== false && action.cursor_back_graphemes === 0) {
         lastUndo = {
           insertedGraphemes: splitGraphemes(insertText).length,
@@ -437,22 +485,21 @@ export function createExtensionEngine({
       if (!trigger || secureField || isGlobalAppExcluded()) {
         return null;
       }
-      const found = snippets.find((s) => {
-        if (s.enabled === false || s.deleted || isSnippetExcluded(s)) {
-          return false;
-        }
-        if (s.case_mode === "Exact") {
-          return s.trigger === trigger;
-        }
-        return s.trigger.toLowerCase() === trigger.toLowerCase();
-      });
+      const available = snippets.filter((s) => s.trigger && isAvailable(s));
+      const found =
+        available.find((s) => s.trigger === trigger) ??
+        available.find(
+          (s) => s.case_mode !== "Exact" && s.trigger.toLowerCase() === trigger.toLowerCase(),
+        );
       if (!found) {
         return null;
       }
-      return evaluateMacros(
-        found.replacement,
-        { dateStr: dStr, timeStr: tStr, clipboardText },
-        snippetsByTrigger,
+      return toExpandedOutput(
+        renderReplacement(
+          found.replacement,
+          { dateStr: dStr, timeStr: tStr, clipboardText },
+          snippetsByTrigger,
+        ),
       );
     },
   };

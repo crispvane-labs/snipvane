@@ -251,12 +251,9 @@ export async function runLaunchWebAuthFlow({ api, clientId, fetchImpl = globalTh
     codeVerifier: pkce.codeVerifier,
     fetchImpl,
   });
-  const accountSub = tokens.id_token
-    ? extractSubjectFromIdToken(tokens.id_token)
-    : "extension-sub-session";
   return {
     accessToken: tokens.access_token,
-    accountSub,
+    accountSub: extractSubjectFromIdToken(tokens.id_token),
     redirectUri,
   };
 }

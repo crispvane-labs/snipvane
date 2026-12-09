@@ -1,6 +1,8 @@
-const CACHE_NAME = "txp-pwa-shell-v1";
+// Change the number with every release. Browsers that have the app keep using the old files otherwise.
+const CACHE_NAME = "txp-pwa-shell-v2";
 
 const APP_SHELL = [
+  "./",
   "./index.html",
   "./manifest.webmanifest",
   "./styles.css",
@@ -11,6 +13,8 @@ const APP_SHELL = [
   "./src/storage.js",
   "./src/engine-adapter.js",
   "./src/drive-sync.js",
+  "./wasm/text_expander_wasm.js",
+  "./wasm/text_expander_wasm_bg.wasm",
 ];
 
 self.addEventListener("install", (event) => {

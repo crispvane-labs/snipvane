@@ -170,7 +170,8 @@ pub struct SqliteVaultStore {
 impl SqliteVaultStore {
     /// Opens or creates an on-disk SQLite WAL vault at `path`.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StorageError> {
-        let conn = Connection::open(path)?;
+        let conn = Connection::open(&path)?;
+        make_private(path.as_ref());
         initialize_database(&conn, true)?;
         Ok(Self { conn })
     }
@@ -579,8 +580,24 @@ impl VaultStore for SqliteVaultStore {
             "#,
         )?;
         tx.commit()?;
+        // Deleted rows can still be read from the files until SQLite has rewritten them.
+        self.conn
+            .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
         Ok(())
     }
+}
+
+/// Lets only this user read the vault. SQLite gives the files that it adds next to it the same permissions.
+#[cfg(feature = "sqlite")]
+fn make_private(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Not every file system has permissions, and an in-memory database has no file.
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 #[cfg(feature = "sqlite")]

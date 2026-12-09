@@ -41,19 +41,19 @@ jobs:
           node-version: "24"
 
       - name: Run Universal Snippet Vault Web PWA unit tests
-        run: node --test apps/web-pwa/tests/pwa.test.mjs
+        run: node --test apps/web-pwa/tests/*.test.mjs
 
       - name: Run Cross-Browser MV3 Extension unit tests & syntax check
         run: |
-          node --check apps/browser-extension/src/content-script.js
-          node --test apps/browser-extension/tests/extension.test.mjs
+          for f in apps/browser-extension/src/*.js; do node --check "$f"; done
+          node --test apps/browser-extension/tests/*.test.mjs
           python3 apps/browser-extension/scripts/package_cws_zip.py --dry-run
 
       - name: Build Rust Wasm and verify ChromeOS MV3 IME package
         run: |
           cargo build -p text-expander-wasm --target wasm32-unknown-unknown --release
-          node --test drivers/chromeos-ime/tests/chromeos-ime.test.mjs
-          node --test apps/chromeos/tests/chromeos.test.mjs
+          node --test drivers/chromeos-ime/tests/*.test.mjs
+          node --test apps/chromeos/tests/*.test.mjs
           python3 apps/chromeos/scripts/package_chromeos_zip.py --dry-run
           python3 apps/chromeos/scripts/package_chromeos_zip.py \
             --wasm-binary target/wasm32-unknown-unknown/release/text_expander_wasm.wasm \
@@ -64,6 +64,7 @@ jobs:
         run: |
           bash -n apps/android/scripts/build_rust_android_16kb.sh
           python3 apps/android/scripts/verify_android_project.py
+          python3 compliance/tests/test_verify_android_16kb.py
 
       - name: Validate Apple XCFramework script syntax
         run: bash -n apps/apple/scripts/build_rust_apple_xcframework.sh

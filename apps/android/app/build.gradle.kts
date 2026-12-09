@@ -1,12 +1,17 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.crispvane.snipvane"
-    compileSdk = 36
+    // 37 so that the app builds against the newest AndroidX releases (see the dependencies). targetSdk stays 36
+    // (Android 16): targeting 37 changes how Android 17 runs the app, which needs testing on a device.
+    compileSdk = 37
+    // NDK r28c, the NDK the Rust core is built with (compliance/COMPLIANCE_CHECKLIST.md). The release build uses it to strip
+    // native libraries. It is also the Android Gradle plugin 9.1's default NDK; pinning it keeps the NDK the same when the
+    // plugin changes (the plugin 8.10 defaulted to 27.0.12077973).
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "com.crispvane.snipvane"
@@ -42,10 +47,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -75,24 +76,27 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.activity:activity-compose:1.10.1")
-    implementation(platform("androidx.compose:compose-bom:2025.02.00"))
+    // core-ktx 1.19, Compose from the BOM 2026.08.00 on and lifecycle 2.11 need compileSdk 37 and the Android Gradle
+    // plugin 9.1; googleid 1.2.1 is built with Kotlin 2.4, which needs Kotlin 2.3 or later to compile against.
+    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material3:material3-window-size-class")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
 
     // Google Credential Manager & AuthorizationClient (with automatic GMS-free PKCE fallback)
-    implementation("androidx.credentials:credentials:1.5.0")
-    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
-    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
-    implementation("com.google.android.gms:play-services-auth:21.3.0")
+    implementation("androidx.credentials:credentials:1.6.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.2.1")
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
 
-    // UniFFI native Rust core JNA bridge
-    implementation("net.java.dev.jna:jna:5.16.0@aar")
+    // UniFFI native Rust core JNA bridge. JNA 5.17.0 and later fix the arm64 libjnidispatch.so crash on devices with
+    // 16 KB memory pages (JNA issue 1647), and 5.18.0 and 5.18.1 a deadlock and a race when Structures are created.
+    implementation("net.java.dev.jna:jna:5.19.1@aar")
 
     testImplementation("junit:junit:4.13.2")
 }

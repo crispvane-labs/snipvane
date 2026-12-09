@@ -3,6 +3,7 @@
   "name": "SnipVane — Snippet Vault",
   "version": "0.1.0",
   "description": "Expand text triggers locally with password-field protection and optional end-to-end encrypted Google Drive appDataFolder sync.",
+  "minimum_chrome_version": "121",
   "incognito": "split",
   "permissions": [
     "storage",
@@ -31,6 +32,7 @@
   "options_page": "options.html",
   "background": {
     "service_worker": "src/background.js",
+    "scripts": ["src/background.js"],
     "type": "module"
   },
   "content_security_policy": {
@@ -39,7 +41,7 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "{9e4a1f62-7d83-4c2b-9f18-52a6b1d4e701}",
-      "strict_min_version": "121.0"
+      "strict_min_version": "128.0"
     }
   }
 }

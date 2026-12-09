@@ -36,8 +36,8 @@ cargo test -p text-expander-storage --no-default-features
 cargo build -p text-expander-wasm --target wasm32-unknown-unknown --release
 
 # ChromeOS IME Driver & MV3 Extension Verification
-node --test drivers/chromeos-ime/tests/chromeos-ime.test.mjs
-node --test apps/chromeos/tests/chromeos.test.mjs
+node --test drivers/chromeos-ime/tests/*.test.mjs
+node --test apps/chromeos/tests/*.test.mjs
 python3 apps/chromeos/scripts/package_chromeos_zip.py --dry-run
 python3 apps/chromeos/scripts/package_chromeos_zip.py \
   --wasm-binary target/wasm32-unknown-unknown/release/text_expander_wasm.wasm \
@@ -45,10 +45,10 @@ python3 apps/chromeos/scripts/package_chromeos_zip.py \
 ./compliance/scripts/verify_ohos_and_wasm.sh apps/chromeos/dist/unpacked
 
 # Cross-Browser MV3 Extension & Web Vault PWA
-node --check apps/browser-extension/src/content-script.js
-node --test apps/browser-extension/tests/extension.test.mjs
+for f in apps/browser-extension/src/*.js; do node --check "$f"; done
+node --test apps/browser-extension/tests/*.test.mjs
 python3 apps/browser-extension/scripts/package_cws_zip.py --dry-run
-node --test apps/web-pwa/tests/pwa.test.mjs
+node --test apps/web-pwa/tests/*.test.mjs
 
 # Apple SwiftPM Suite & Native macOS App / DMG (macOS / iOS / visionOS targets)
 swift test --package-path apps/apple --scratch-path /tmp/txp-apple-build

@@ -7,6 +7,10 @@ use crate::EngineError;
 /// Default maximum recursion depth when expanding nested `{{snippet:<trigger>}}` tokens.
 pub const MAX_MACRO_DEPTH: usize = 5;
 
+/// Limits for one expansion. Depth alone does not stop snippets that nest each other many times per level.
+const MAX_NESTED_REFERENCES: usize = 1_000;
+const MAX_EXPANDED_BYTES: usize = 4 * 1_024 * 1_024;
+
 /// Cursor placement token stripped during expansion.
 pub const CURSOR_TOKEN: &str = "$|";
 
@@ -38,106 +42,137 @@ pub struct ExpandedOutput {
     pub cursor_back_graphemes: usize,
 }
 
+/// Rendered replacement text, split where `$|` puts the caret.
+#[derive(Debug, Default)]
+pub(crate) struct Rendered {
+    pub before_caret: String,
+    /// `None` if the replacement has no `$|`, so the caret stays at the end.
+    pub after_caret: Option<String>,
+}
+
+impl Rendered {
+    pub fn end_mut(&mut self) -> &mut String {
+        self.after_caret.as_mut().unwrap_or(&mut self.before_caret)
+    }
+
+    fn len(&self) -> usize {
+        self.before_caret.len() + self.after_caret.as_ref().map_or(0, String::len)
+    }
+}
+
+impl From<Rendered> for ExpandedOutput {
+    fn from(rendered: Rendered) -> Self {
+        let after_caret = rendered.after_caret.unwrap_or_default();
+        Self {
+            cursor_back_graphemes: after_caret.graphemes(true).count(),
+            text: rendered.before_caret + &after_caret,
+        }
+    }
+}
+
 /// Evaluates macro placeholders and `$|` cursor placement with recursion protection.
 pub fn evaluate_replacement(
     template: &str,
     ctx: &MacroContext,
     snippets_by_trigger: &HashMap<String, String>,
 ) -> Result<ExpandedOutput, EngineError> {
-    let max_depth = ctx.max_depth.min(MAX_MACRO_DEPTH.max(1));
-    let mut visited = Vec::new();
-    let rendered = expand_recursive(
-        template,
-        ctx,
-        snippets_by_trigger,
-        0,
-        max_depth,
-        &mut visited,
-    )?;
-
-    if let Some(cursor_byte_idx) = rendered.find(CURSOR_TOKEN) {
-        let prefix = &rendered[..cursor_byte_idx];
-        let after_token = &rendered[cursor_byte_idx + CURSOR_TOKEN.len()..];
-        let cleaned_suffix = after_token.replace(CURSOR_TOKEN, "");
-        let cursor_back_graphemes = cleaned_suffix.graphemes(true).count();
-        let mut final_text = String::with_capacity(prefix.len() + cleaned_suffix.len());
-        final_text.push_str(prefix);
-        final_text.push_str(&cleaned_suffix);
-        Ok(ExpandedOutput {
-            text: final_text,
-            cursor_back_graphemes,
-        })
-    } else {
-        Ok(ExpandedOutput {
-            text: rendered,
-            cursor_back_graphemes: 0,
-        })
-    }
+    Ok(render(template, ctx, snippets_by_trigger)?.into())
 }
 
-fn expand_recursive(
-    input: &str,
+pub(crate) fn render(
+    template: &str,
     ctx: &MacroContext,
     snippets_by_trigger: &HashMap<String, String>,
-    depth: usize,
+) -> Result<Rendered, EngineError> {
+    let mut renderer = Renderer {
+        ctx,
+        snippets_by_trigger,
+        max_depth: ctx.max_depth.min(MAX_MACRO_DEPTH),
+        open_triggers: Vec::new(),
+        nested_references: 0,
+        output: Rendered::default(),
+    };
+    renderer.expand(template)?;
+    Ok(renderer.output)
+}
+
+struct Renderer<'a> {
+    ctx: &'a MacroContext,
+    snippets_by_trigger: &'a HashMap<String, String>,
     max_depth: usize,
-    stack: &mut Vec<String>,
-) -> Result<String, EngineError> {
-    let mut out = String::with_capacity(input.len());
-    let mut cursor = 0;
+    open_triggers: Vec<&'a str>,
+    nested_references: usize,
+    output: Rendered,
+}
 
-    while let Some(rel_start) = input[cursor..].find("{{") {
-        let start = cursor + rel_start;
-        out.push_str(&input[cursor..start]);
+impl<'a> Renderer<'a> {
+    fn expand(&mut self, input: &str) -> Result<(), EngineError> {
+        let mut rest = input;
+        while let Some(start) = rest.find("{{") {
+            self.push_template_text(&rest[..start])?;
+            let from_tag = &rest[start..];
+            let Some(end) = from_tag.find("}}") else {
+                return self.push_template_text(from_tag);
+            };
+            let tag = &from_tag[..end + 2];
 
-        let tag_search_start = start + 2;
-        let Some(rel_end) = input[tag_search_start..].find("}}") else {
-            out.push_str(&input[start..]);
-            return Ok(out);
-        };
-
-        let end = tag_search_start + rel_end;
-        let token = input[tag_search_start..end].trim();
-
-        match token {
-            "date" => out.push_str(&ctx.date_str),
-            "time" => out.push_str(&ctx.time_str),
-            "clipboard" => {
-                if let Some(clip) = &ctx.clipboard_text {
-                    out.push_str(clip);
+            match from_tag[2..end].trim() {
+                "date" => self.push_text(&self.ctx.date_str)?,
+                "time" => self.push_text(&self.ctx.time_str)?,
+                "clipboard" => {
+                    if let Some(clip) = &self.ctx.clipboard_text {
+                        self.push_text(clip)?;
+                    }
                 }
+                token => match token.strip_prefix("snippet:") {
+                    Some(nested) => self.expand_nested(nested.trim(), tag)?,
+                    None => self.push_template_text(tag)?,
+                },
             }
-            _ if token.starts_with("snippet:") => {
-                let nested_trigger = token["snippet:".len()..].trim();
-                if depth >= max_depth || stack.iter().any(|item| item == nested_trigger) {
-                    return Err(EngineError::MacroRecursionLimit {
-                        trigger: nested_trigger.to_string(),
-                        max_depth,
-                    });
-                }
-
-                if let Some(nested_template) = snippets_by_trigger.get(nested_trigger) {
-                    stack.push(nested_trigger.to_string());
-                    let nested = expand_recursive(
-                        nested_template,
-                        ctx,
-                        snippets_by_trigger,
-                        depth + 1,
-                        max_depth,
-                        stack,
-                    )?;
-                    stack.pop();
-                    out.push_str(&nested);
-                } else {
-                    out.push_str(&input[start..end + 2]);
-                }
-            }
-            _ => out.push_str(&input[start..end + 2]),
+            rest = &from_tag[end + 2..];
         }
-
-        cursor = end + 2;
+        self.push_template_text(rest)
     }
 
-    out.push_str(&input[cursor..]);
-    Ok(out)
+    fn expand_nested(&mut self, trigger: &str, tag: &str) -> Result<(), EngineError> {
+        if self.open_triggers.len() >= self.max_depth || self.open_triggers.contains(&trigger) {
+            return Err(EngineError::MacroRecursionLimit {
+                trigger: trigger.to_string(),
+                max_depth: self.max_depth,
+            });
+        }
+        self.nested_references += 1;
+        if self.nested_references > MAX_NESTED_REFERENCES {
+            return Err(EngineError::ExpansionTooLarge);
+        }
+
+        let snippets = self.snippets_by_trigger;
+        let Some((trigger, template)) = snippets.get_key_value(trigger) else {
+            return self.push_template_text(tag);
+        };
+        self.open_triggers.push(trigger);
+        self.expand(template)?;
+        self.open_triggers.pop();
+        Ok(())
+    }
+
+    /// Adds text written in a snippet. The first `$|` places the caret, and any others are dropped.
+    fn push_template_text(&mut self, text: &str) -> Result<(), EngineError> {
+        for (index, part) in text.split(CURSOR_TOKEN).enumerate() {
+            if index > 0 {
+                self.output.after_caret.get_or_insert_default();
+            }
+            self.push_text(part)?;
+        }
+        Ok(())
+    }
+
+    /// Adds text as it is. In text from the clipboard, `$|` means nothing.
+    fn push_text(&mut self, text: &str) -> Result<(), EngineError> {
+        if self.output.len() + text.len() > MAX_EXPANDED_BYTES {
+            return Err(EngineError::ExpansionTooLarge);
+        }
+        self.output.end_mut().push_str(text);
+        Ok(())
+    }
 }

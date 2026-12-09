@@ -1,7 +1,7 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:361b1946-8ce3-5112-aa4e-5b895f487ef9",
+  "serialNumber": "urn:uuid:430d4e43-b5e7-50e9-84ac-49db744a92ce",
   "version": 1,
   "metadata": {
     "component": {
@@ -38,7 +38,7 @@
         },
         {
           "name": "crispvane:deterministic_input_sha256",
-          "value": "0616c531473007824e25c368d877bb1173c1f9215435b658b74ae726a4d496c1"
+          "value": "18b51805a1ddca939d04b59527aab76d7202628048b95e20cdd628430fc7ca7f"
         }
       ]
     }
@@ -2664,20 +2664,20 @@
     },
     {
       "type": "library",
-      "bom-ref": "maven-androidx.activity-activity-compose-1.10.1",
+      "bom-ref": "maven-androidx.activity-activity-compose-1.13.0",
       "group": "androidx.activity",
       "name": "activity-compose",
-      "version": "1.10.1",
-      "purl": "pkg:maven/androidx.activity/activity-compose%401.10.1",
+      "version": "1.13.0",
+      "purl": "pkg:maven/androidx.activity/activity-compose%401.13.0",
       "scope": "required"
     },
     {
       "type": "library",
-      "bom-ref": "maven-androidx.compose-compose-bom-2025.02.00",
+      "bom-ref": "maven-androidx.compose-compose-bom-2026.12.00",
       "group": "androidx.compose",
       "name": "compose-bom",
-      "version": "2025.02.00",
-      "purl": "pkg:maven/androidx.compose/compose-bom%402025.02.00",
+      "version": "2026.12.00",
+      "purl": "pkg:maven/androidx.compose/compose-bom%402026.12.00",
       "scope": "required"
     },
     {
@@ -2718,65 +2718,65 @@
     },
     {
       "type": "library",
-      "bom-ref": "maven-androidx.core-core-ktx-1.15.0",
+      "bom-ref": "maven-androidx.core-core-ktx-1.19.1",
       "group": "androidx.core",
       "name": "core-ktx",
-      "version": "1.15.0",
-      "purl": "pkg:maven/androidx.core/core-ktx%401.15.0",
+      "version": "1.19.1",
+      "purl": "pkg:maven/androidx.core/core-ktx%401.19.1",
       "scope": "required"
     },
     {
       "type": "library",
-      "bom-ref": "maven-androidx.credentials-credentials-1.5.0",
+      "bom-ref": "maven-androidx.credentials-credentials-1.6.0",
       "group": "androidx.credentials",
       "name": "credentials",
-      "version": "1.5.0",
-      "purl": "pkg:maven/androidx.credentials/credentials%401.5.0",
+      "version": "1.6.0",
+      "purl": "pkg:maven/androidx.credentials/credentials%401.6.0",
       "scope": "required"
     },
     {
       "type": "library",
-      "bom-ref": "maven-androidx.credentials-credentials-play-services-auth-1.5.0",
+      "bom-ref": "maven-androidx.credentials-credentials-play-services-auth-1.6.0",
       "group": "androidx.credentials",
       "name": "credentials-play-services-auth",
-      "version": "1.5.0",
-      "purl": "pkg:maven/androidx.credentials/credentials-play-services-auth%401.5.0",
+      "version": "1.6.0",
+      "purl": "pkg:maven/androidx.credentials/credentials-play-services-auth%401.6.0",
       "scope": "required"
     },
     {
       "type": "library",
-      "bom-ref": "maven-androidx.lifecycle-lifecycle-runtime-ktx-2.8.7",
+      "bom-ref": "maven-androidx.lifecycle-lifecycle-runtime-ktx-2.11.1",
       "group": "androidx.lifecycle",
       "name": "lifecycle-runtime-ktx",
-      "version": "2.8.7",
-      "purl": "pkg:maven/androidx.lifecycle/lifecycle-runtime-ktx%402.8.7",
+      "version": "2.11.1",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-runtime-ktx%402.11.1",
       "scope": "required"
     },
     {
       "type": "library",
-      "bom-ref": "maven-androidx.work-work-runtime-ktx-2.10.0",
+      "bom-ref": "maven-androidx.work-work-runtime-ktx-2.12.0",
       "group": "androidx.work",
       "name": "work-runtime-ktx",
-      "version": "2.10.0",
-      "purl": "pkg:maven/androidx.work/work-runtime-ktx%402.10.0",
+      "version": "2.12.0",
+      "purl": "pkg:maven/androidx.work/work-runtime-ktx%402.12.0",
       "scope": "required"
     },
     {
       "type": "library",
-      "bom-ref": "maven-com.google.android.gms-play-services-auth-21.3.0",
+      "bom-ref": "maven-com.google.android.gms-play-services-auth-22.0.0",
       "group": "com.google.android.gms",
       "name": "play-services-auth",
-      "version": "21.3.0",
-      "purl": "pkg:maven/com.google.android.gms/play-services-auth%4021.3.0",
+      "version": "22.0.0",
+      "purl": "pkg:maven/com.google.android.gms/play-services-auth%4022.0.0",
       "scope": "required"
     },
     {
       "type": "library",
-      "bom-ref": "maven-com.google.android.libraries.identity.googleid-googleid-1.1.1",
+      "bom-ref": "maven-com.google.android.libraries.identity.googleid-googleid-1.2.1",
       "group": "com.google.android.libraries.identity.googleid",
       "name": "googleid",
-      "version": "1.1.1",
-      "purl": "pkg:maven/com.google.android.libraries.identity.googleid/googleid%401.1.1",
+      "version": "1.2.1",
+      "purl": "pkg:maven/com.google.android.libraries.identity.googleid/googleid%401.2.1",
       "scope": "required"
     },
     {
@@ -2790,11 +2790,11 @@
     },
     {
       "type": "library",
-      "bom-ref": "maven-net.java.dev.jna-jna-5.16.0",
+      "bom-ref": "maven-net.java.dev.jna-jna-5.19.1",
       "group": "net.java.dev.jna",
       "name": "jna",
-      "version": "5.16.0",
-      "purl": "pkg:maven/net.java.dev.jna/jna%405.16.0?type=aar",
+      "version": "5.19.1",
+      "purl": "pkg:maven/net.java.dev.jna/jna%405.19.1?type=aar",
       "scope": "required"
     }
   ]

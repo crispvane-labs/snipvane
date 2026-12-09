@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
-use crate::macro_eval::{evaluate_replacement, ExpandedOutput, MacroContext};
+use crate::macro_eval::{evaluate_replacement, render, ExpandedOutput, MacroContext, Rendered};
 use crate::model::{CaseMode, PlatformKind, Snippet, TriggerBoundary, UserPreferences};
 use crate::ring_buffer::VolatileKeystrokeBuffer;
 use crate::EngineError;
@@ -133,20 +133,11 @@ impl TriggerEngine {
             return Ok(None);
         }
 
-        let Some(snippet) = self.snippets.iter().find(|s| {
-            if !s.enabled
-                || s.deleted
-                || self.is_snippet_platform_excluded(s)
-                || self.is_snippet_app_excluded(s)
-            {
-                return false;
-            }
-            match s.case_mode {
-                CaseMode::Exact => s.trigger == trigger,
-                CaseMode::CaseInsensitive | CaseMode::PropagateCase => {
-                    s.trigger.to_lowercase() == trigger.to_lowercase()
-                }
-            }
+        let available = || self.snippets.iter().filter(|s| self.is_available(s));
+        let Some(snippet) = available().find(|s| s.trigger == trigger).or_else(|| {
+            available().find(|s| {
+                s.case_mode != CaseMode::Exact && s.trigger.to_lowercase() == trigger.to_lowercase()
+            })
         }) else {
             return Ok(None);
         };
@@ -154,6 +145,23 @@ impl TriggerEngine {
         let expanded =
             evaluate_replacement(&snippet.replacement, macro_ctx, &self.snippets_by_trigger)?;
         Ok(Some(expanded))
+    }
+
+    /// Processes one key. It can consist of several Unicode scalar values, as `👋🏽` does.
+    pub fn process_key(
+        &mut self,
+        key: &str,
+        now_ms: u64,
+        macro_ctx: &MacroContext,
+    ) -> Result<Option<ExpansionAction>, EngineError> {
+        let mut scalars = key.chars();
+        let Some(last) = scalars.next_back() else {
+            return Ok(None);
+        };
+        for ch in scalars {
+            self.buffer.push_char(ch, now_ms);
+        }
+        self.process_char(last, now_ms, macro_ctx)
     }
 
     /// Processes a single committed Unicode scalar character and returns an expansion action if triggered.
@@ -174,35 +182,55 @@ impl TriggerEngine {
         self.buffer.push_char(ch, now_ms);
 
         let is_delimiter = self.preferences.delimiter_chars.contains(ch);
-        let buf = self.buffer.as_str();
+        let buf = self.buffer.as_str().to_string();
 
-        let Some((snippet, matched_raw, trailing_delim)) = self.find_match(buf, ch, is_delimiter)
+        let Some((snippet, matched_raw, trailing_delim)) = self.find_match(&buf, ch, is_delimiter)
         else {
             return Ok(None);
         };
 
-        let expanded =
-            evaluate_replacement(&snippet.replacement, macro_ctx, &self.snippets_by_trigger)?;
-        let mut insert_text = apply_case_mode(&expanded.text, &matched_raw, snippet.case_mode);
-        let mut original_typed = matched_raw.clone();
+        let mut rendered = render(&snippet.replacement, macro_ctx, &self.snippets_by_trigger)?;
+        apply_case_mode(&mut rendered, &matched_raw, snippet.case_mode);
+        let mut original_typed = matched_raw;
 
         if let Some(delim) = trailing_delim {
-            insert_text.push(delim);
+            rendered.end_mut().push(delim);
             original_typed.push(delim);
         }
 
         let delete_graphemes = original_typed.graphemes(true).count();
-        let inserted_graphemes = insert_text.graphemes(true).count();
+        let expanded = ExpandedOutput::from(rendered);
+        let inserted_graphemes = expanded.text.graphemes(true).count();
+
+        // Seed buffer with text now preceding the caret so Delimiter does not treat an
+        // empty buffer as start-of-line and falsely re-trigger mid-phrase.
+        let drop_chars = original_typed.chars().count();
+        let prefix_before_match: String = {
+            let chars: Vec<char> = buf.chars().collect();
+            if chars.len() >= drop_chars {
+                chars[..chars.len() - drop_chars].iter().collect()
+            } else {
+                String::new()
+            }
+        };
+        let inserted_before_cursor = {
+            let graphemes: Vec<&str> = expanded.text.graphemes(true).collect();
+            let keep = graphemes
+                .len()
+                .saturating_sub(expanded.cursor_back_graphemes);
+            graphemes[..keep].concat()
+        };
+        let combined = format!("{prefix_before_match}{inserted_before_cursor}");
 
         let action = ExpansionAction {
             snippet_id: snippet.id,
             trigger: snippet.trigger.clone(),
             delete_graphemes,
-            insert_text,
+            insert_text: expanded.text,
             cursor_back_graphemes: expanded.cursor_back_graphemes,
         };
 
-        self.buffer.clear();
+        self.buffer.seed_from_str(&combined, now_ms);
         if self.preferences.undo_on_backspace && action.cursor_back_graphemes == 0 {
             self.last_undo = Some(UndoRecord {
                 inserted_graphemes,
@@ -235,54 +263,66 @@ impl TriggerEngine {
         None
     }
 
+    /// Finds the snippet completed by the last character. The longest trigger wins. Between triggers of the same
+    /// length, the one spelled exactly as typed beats one that only matches when case is ignored.
     fn find_match(
         &self,
         buf: &str,
         last_ch: char,
         is_delimiter: bool,
     ) -> Option<(&Snippet, String, Option<char>)> {
+        let mut best: Option<(&Snippet, String, Option<char>)> = None;
         for snippet in &self.snippets {
-            if !snippet.enabled || snippet.deleted || snippet.trigger.is_empty() {
-                continue;
+            if let Some((found, ..)) = &best {
+                if snippet.trigger.chars().count() < found.trigger.chars().count() {
+                    break;
+                }
             }
-            if self.is_snippet_platform_excluded(snippet) || self.is_snippet_app_excluded(snippet) {
+            if snippet.trigger.is_empty() || !self.is_available(snippet) {
                 continue;
             }
 
-            match snippet.boundary {
-                TriggerBoundary::Immediate => {
-                    if let Some((prefix, matched_raw)) =
-                        match_suffix(buf, &snippet.trigger, snippet.case_mode)
-                    {
-                        let _ = prefix;
-                        return Some((snippet, matched_raw, None));
-                    }
+            let (typed, trailing_delim) = match snippet.boundary {
+                TriggerBoundary::WordBoundary if !is_delimiter => continue,
+                TriggerBoundary::WordBoundary => {
+                    (&buf[..buf.len() - last_ch.len_utf8()], Some(last_ch))
                 }
+                TriggerBoundary::Immediate | TriggerBoundary::Delimiter => (buf, None),
+            };
+            let Some((prefix, matched_raw)) =
+                match_suffix(typed, &snippet.trigger, snippet.case_mode)
+            else {
+                continue;
+            };
+            match snippet.boundary {
+                TriggerBoundary::Immediate => {}
                 TriggerBoundary::Delimiter => {
-                    if let Some((prefix, matched_raw)) =
-                        match_suffix(buf, &snippet.trigger, snippet.case_mode)
-                    {
-                        if is_preceded_by_boundary(prefix, &self.preferences.delimiter_chars) {
-                            return Some((snippet, matched_raw, None));
-                        }
+                    // Strict whitespace/start only — punctuation must not arm Delimiter
+                    // (keeps URLs like `https://jj` and `hello.jj` from expanding).
+                    if !is_preceded_by_whitespace_or_start(prefix) {
+                        continue;
                     }
                 }
                 TriggerBoundary::WordBoundary => {
-                    if !is_delimiter {
+                    if !is_preceded_by_boundary(prefix, &self.preferences.delimiter_chars) {
                         continue;
-                    }
-                    let without_delim = strip_last_char(buf)?;
-                    if let Some((prefix, matched_raw)) =
-                        match_suffix(without_delim, &snippet.trigger, snippet.case_mode)
-                    {
-                        if is_preceded_by_boundary(prefix, &self.preferences.delimiter_chars) {
-                            return Some((snippet, matched_raw, Some(last_ch)));
-                        }
                     }
                 }
             }
+
+            if matched_raw == snippet.trigger {
+                return Some((snippet, matched_raw, trailing_delim));
+            }
+            best.get_or_insert((snippet, matched_raw, trailing_delim));
         }
-        None
+        best
+    }
+
+    fn is_available(&self, snippet: &Snippet) -> bool {
+        snippet.enabled
+            && !snippet.deleted
+            && !self.is_snippet_platform_excluded(snippet)
+            && !self.is_snippet_app_excluded(snippet)
     }
 
     fn is_global_app_excluded(&self) -> bool {
@@ -311,16 +351,17 @@ impl TriggerEngine {
     }
 }
 
-fn strip_last_char(s: &str) -> Option<&str> {
-    let mut iter = s.char_indices();
-    let (idx, _) = iter.next_back()?;
-    Some(&s[..idx])
-}
-
 fn is_preceded_by_boundary(prefix: &str, delimiters: &str) -> bool {
     match prefix.chars().next_back() {
         None => true,
         Some(prev) => prev.is_whitespace() || delimiters.contains(prev),
+    }
+}
+
+fn is_preceded_by_whitespace_or_start(prefix: &str) -> bool {
+    match prefix.chars().next_back() {
+        None => true,
+        Some(prev) => prev.is_whitespace(),
     }
 }
 
@@ -360,33 +401,31 @@ fn match_suffix<'a>(
     }
 }
 
-fn apply_case_mode(replacement: &str, typed_trigger: &str, mode: CaseMode) -> String {
+/// Case changes can alter the length of the text (`ß` becomes `SS`), so each side of the caret is changed on its own.
+fn apply_case_mode(rendered: &mut Rendered, typed_trigger: &str, mode: CaseMode) {
     if mode != CaseMode::PropagateCase {
-        return replacement.to_string();
+        return;
     }
 
     let letters: Vec<char> = typed_trigger
         .chars()
         .filter(|c| c.is_alphabetic())
         .collect();
-    if letters.is_empty() {
-        return replacement.to_string();
-    }
-
-    if letters.iter().all(|c| c.is_uppercase()) && letters.len() > 1 {
-        return replacement.to_uppercase();
-    }
-
-    if let Some(first) = letters.first() {
-        if first.is_uppercase() {
-            let mut chars = replacement.chars();
-            if let Some(rep_first) = chars.next() {
-                let mut out: String = rep_first.to_uppercase().collect();
-                out.push_str(chars.as_str());
-                return out;
-            }
+    if letters.len() > 1 && letters.iter().all(|c| c.is_uppercase()) {
+        rendered.before_caret = rendered.before_caret.to_uppercase();
+        rendered.after_caret = rendered
+            .after_caret
+            .as_ref()
+            .map(|text| text.to_uppercase());
+    } else if letters.first().is_some_and(|c| c.is_uppercase()) {
+        let text = if rendered.before_caret.is_empty() {
+            rendered.end_mut()
+        } else {
+            &mut rendered.before_caret
+        };
+        if let Some(first) = text.chars().next() {
+            let capitalized: String = first.to_uppercase().collect();
+            text.replace_range(..first.len_utf8(), &capitalized);
         }
     }
-
-    replacement.to_string()
 }

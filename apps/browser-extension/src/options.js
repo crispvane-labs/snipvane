@@ -22,6 +22,15 @@ function downloadFile(filename, textOrBlob, mimeType = "application/json") {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function describeDeletion({ deletedCloudFiles, revokedToken }) {
+  if (!deletedCloudFiles) {
+    return "Deleted all data on this device. Not signed in, so synced files in Google Drive were not touched: to delete them too, sign in and repeat this.";
+  }
+  return revokedToken
+    ? "Deleted all data on this device and all synced files in Google Drive, and revoked the access to the account."
+    : "Deleted all data on this device and all synced files in Google Drive. The access could not be revoked: remove it in the settings of the Google account.";
+}
+
 async function initOptions() {
   const api = getBrowserApi();
   const cryptoProvider = createCryptoProvider(null);
@@ -80,6 +89,16 @@ async function initOptions() {
   function showBanner(msg, tone = "info") {
     els.banner.textContent = msg;
     els.banner.className = `banner ${tone === "info" ? "" : tone}`.trim();
+  }
+
+  /** Asks the background. If that fails, the banner says why, and the result is `null`. */
+  async function request(message) {
+    const res = await api.runtime.sendMessage(message);
+    if (!res?.ok) {
+      showBanner(res?.error || "The extension did not answer. Reload this page and try again.", "error");
+      return null;
+    }
+    return res;
   }
 
   function switchTab(target) {
@@ -191,9 +210,10 @@ async function initOptions() {
       delBtn.className = "btn btn-sm btn-danger";
       delBtn.textContent = "Delete";
       delBtn.addEventListener("click", async () => {
-        await api.runtime.sendMessage({ type: "DELETE_SNIPPET", id: s.id });
-        await refreshAll();
-        showBanner(`Deleted "${s.trigger}" (tombstone synced cleanly).`);
+        if (await request({ type: "DELETE_SNIPPET", id: s.id })) {
+          await refreshAll();
+          showBanner(`Deleted "${s.trigger}" (tombstone synced cleanly).`);
+        }
       });
 
       actions.append(editBtn, delBtn);
@@ -229,10 +249,14 @@ async function initOptions() {
         revBtn.className = "btn btn-sm btn-danger";
         revBtn.textContent = "Revoke";
         revBtn.addEventListener("click", async () => {
-          await api.permissions.remove({ origins: [origin] });
-          await api.runtime.sendMessage({ type: "SYNC_CONTENT_SCRIPTS" });
+          const isRemoved = await api.permissions.remove({ origins: [origin] }).catch(() => false);
+          await request({ type: "SYNC_CONTENT_SCRIPTS" });
           await refreshAll();
-          showBanner(`Revoked host permission for ${origin}.`);
+          if (isRemoved) {
+            showBanner(`Revoked host permission for ${origin}.`);
+          } else {
+            showBanner(`${origin} cannot be revoked here. It may be set in the settings of the browser.`, "error");
+          }
         });
         row.append(span, revBtn);
         li.appendChild(row);
@@ -262,9 +286,10 @@ async function initOptions() {
         restoreBtn.className = "btn btn-sm btn-primary";
         restoreBtn.textContent = "Restore Superseded";
         restoreBtn.addEventListener("click", async () => {
-          await api.runtime.sendMessage({ type: "RESTORE_CONFLICT", index: idx });
-          await refreshAll();
-          showBanner(`Restored superseded phrase for "${c.trigger}".`, "success");
+          if (await request({ type: "RESTORE_CONFLICT", index: idx })) {
+            await refreshAll();
+            showBanner(`Restored superseded phrase for "${c.trigger}".`, "success");
+          }
         });
         head.append(title, restoreBtn);
 
@@ -317,11 +342,16 @@ async function initOptions() {
 
   els.form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const res = await api.runtime.sendMessage({
+    const trigger = els.trigger.value.trim();
+    if (!trigger) {
+      showBanner("Enter a trigger for the snippet.", "warn");
+      return;
+    }
+    const res = await request({
       type: "UPSERT_SNIPPET",
       snippet: {
         id: els.id.value.trim() || undefined,
-        trigger: els.trigger.value.trim(),
+        trigger,
         replacement: els.replacement.value,
         boundary: els.boundary.value,
         case_mode: els.caseMode.value,
@@ -332,7 +362,7 @@ async function initOptions() {
         enabled: els.enabled.checked,
       },
     });
-    if (res?.ok) {
+    if (res) {
       resetEditor();
       await refreshAll();
       showBanner(`Saved "${res.snippet.trigger}".`, "success");
@@ -340,7 +370,10 @@ async function initOptions() {
   });
 
   els.exportJsonBtn.addEventListener("click", async () => {
-    const res = await api.runtime.sendMessage({ type: "EXPORT_VAULT" });
+    const res = await request({ type: "EXPORT_VAULT" });
+    if (!res) {
+      return;
+    }
     downloadFile(`ext-vault-${formatLocalDate()}.json`, JSON.stringify(res.vault, null, 2));
     showBanner("Exported plaintext JSON vault.");
   });
@@ -352,7 +385,10 @@ async function initOptions() {
       switchTab("sync");
       return;
     }
-    const res = await api.runtime.sendMessage({ type: "EXPORT_VAULT" });
+    const res = await request({ type: "EXPORT_VAULT" });
+    if (!res) {
+      return;
+    }
     const env = await cryptoProvider.localEncryptJson(pass, res.vault);
     downloadFile(`ext-vault-${formatLocalDate()}.txpbackup.json`, JSON.stringify(env, null, 2));
     showBanner("Exported encrypted AES-GCM backup.", "success");
@@ -372,7 +408,13 @@ async function initOptions() {
         payload = await cryptoProvider.localDecryptJson(els.passphrase.value, payload);
       }
       const list = Array.isArray(payload) ? payload : payload?.snippets;
+      if (!Array.isArray(list)) {
+        throw new Error("The file does not contain a list of snippets");
+      }
       const res = await api.runtime.sendMessage({ type: "IMPORT_SNIPPETS", snippets: list });
+      if (!res?.ok) {
+        throw new Error(res?.error || "The extension did not answer");
+      }
       await refreshAll();
       showBanner(`Merged ${res.mergedCount} snippet(s).`, "success");
     } catch (err) {
@@ -383,12 +425,14 @@ async function initOptions() {
   });
 
   els.saveExclusionsBtn.addEventListener("click", async () => {
-    await api.runtime.sendMessage({
+    const res = await request({
       type: "SAVE_PREFERENCES",
       preferences: { global_app_exclusions: parseCommaList(els.globalExclusions.value) },
     });
-    await refreshAll();
-    showBanner("Saved global excluded hostnames.", "success");
+    if (res) {
+      await refreshAll();
+      showBanner("Saved global excluded hostnames.", "success");
+    }
   });
 
   els.signinBtn.addEventListener("click", async () => {
@@ -408,9 +452,11 @@ async function initOptions() {
 
   els.signoutBtn.addEventListener("click", async () => {
     els.passphrase.value = "";
-    await api.runtime.sendMessage({ type: "SIGN_OUT" });
-    await refreshAll();
-    showBanner("Signed out and revoked OAuth session.");
+    const res = await request({ type: "SIGN_OUT" });
+    if (res) {
+      await refreshAll();
+      showBanner(res.revokedToken ? "Signed out, and revoked the access to the account." : "Signed out.");
+    }
   });
 
   els.syncBtn.addEventListener("click", async () => {
@@ -436,7 +482,12 @@ async function initOptions() {
     });
     if (res?.ok) {
       await refreshAll();
-      showBanner(`Compacted deltas into snapshot epoch ${res.syncEpoch}.`, "success");
+      showBanner(
+        res.compacted
+          ? `Compacted deltas into snapshot epoch ${res.syncEpoch}.`
+          : "Another device compacted at the same moment, so there was nothing left to compact.",
+        res.compacted ? "success" : "info",
+      );
     } else {
       showBanner(res?.error || "Compaction failed.", "error");
     }
@@ -445,15 +496,13 @@ async function initOptions() {
   els.deleteBtn.addEventListener("click", () => els.deleteConfirm.classList.remove("hidden"));
   els.cancelDeleteBtn.addEventListener("click", () => els.deleteConfirm.classList.add("hidden"));
   els.confirmDeleteBtn.addEventListener("click", async () => {
-    els.passphrase.value = "";
-    const res = await api.runtime.sendMessage({ type: "DELETE_ACCOUNT_AND_DATA" });
-    els.deleteConfirm.classList.add("hidden");
-    resetEditor();
-    await refreshAll();
-    if (res?.ok) {
-      showBanner("Deleted local storage, revoked token, and wiped Drive appDataFolder data.", "success");
-    } else {
-      showBanner(res?.error || "Erasure encountered an error.", "error");
+    const res = await request({ type: "DELETE_ACCOUNT_AND_DATA" });
+    if (res) {
+      els.passphrase.value = "";
+      els.deleteConfirm.classList.add("hidden");
+      resetEditor();
+      await refreshAll();
+      showBanner(describeDeletion(res), res.revokedToken ? "success" : "warn");
     }
   });
 

@@ -669,7 +669,7 @@ mod tests {
                     HostEventOutcome::Expanded {
                         trigger: ";tpl".to_string(),
                         used_clipboard: true,
-                        cursor_back_graphemes: 4,
+                        cursor_back_graphemes: 5,
                     }
                 );
             }
@@ -690,7 +690,7 @@ mod tests {
         assert!(ops.iter().any(|op| matches!(
             op,
             WindowsSyntheticOp::InputBatch(batch)
-                if batch.len() == 8 && batch.iter().all(|r| r.vk == VK_LEFT)
+                if batch.len() == 10 && batch.iter().all(|r| r.vk == VK_LEFT)
         )));
         assert_eq!(host.sink().clipboard_text(), Some("KEEP_WIN"));
 

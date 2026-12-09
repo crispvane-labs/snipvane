@@ -17,7 +17,7 @@
 - [ ] Complete Google Cloud OAuth Consent Screen branding verification, register per-platform production OAuth Client IDs, and verify **Limited Use** disclosures live.
 
 ## 2. Android, Googlebook (Aluminium OS), Fire OS & Android XR (Verified 5 Dec 2026)
-- [x] `compileSdk = 36` and `targetSdk = 36` declared (`apps/android/app/build.gradle.kts`, verified via `verify_android_project.py` and `audit_project.py --target android --strict`).
+- [x] `compileSdk = 37` and `targetSdk = 36` declared (`apps/android/app/build.gradle.kts`, verified via `verify_android_project.py` and `audit_project.py --target android --strict`).
 - [x] Dual-ABI (`arm64-v8a` + `x86_64`), AGP `useLegacyPackaging = false`, R8 full mode, and NDK 16 KB ELF alignment script configured (`apps/android/scripts/build_rust_android_16kb.sh`).
 - [x] Compiled Android Rust `.so` binaries (`arm64-v8a` and `x86_64`) with **OpenJDK 21** & **Android NDK r28c (`28.2.13676358`)** and passed `compliance/scripts/verify_android_16kb_and_size.sh` (`0x4000` 16 KB ELF LOAD alignment on both ABIs); `bundletool 1.18.3` installed locally.
 - [ ] Package and sign final release `.aab` with Gradle (`< 25 MB` target verified via `bundletool`) and complete 16 KB Android emulator smoke test.

@@ -102,7 +102,7 @@ Paste into **App content -> App access** and **Release notes / Reviewer instruct
 ### 2.5 Personal-Account Closed Testing Readiness Tracker (Play Policy Requirement)
 For personal Google Play developer accounts created after November 2023, Google Play requires **at least 12 opted-in testers continuously for 14 days** before applying for Production access (target **16–20 testers** to preserve safety margin against opt-outs):
 
-- [ ] Upload signed `arm64-v8a` + `x86_64` `.aab` (`compileSdk = 36`, `targetSdk = 36`, 16 KB ELF verified) to **Closed testing** track.
+- [ ] Upload signed `arm64-v8a` + `x86_64` `.aab` (`compileSdk = 37`, `targetSdk = 36`, 16 KB ELF verified) to **Closed testing** track.
 - [ ] Enrol `16–20` real testers (email list or Google Group) and confirm opt-in via Play testing link.
 - [ ] Track `14` continuous calendar days of active opted-in testing with feedback notes logged.
 - [ ] Submit **Apply for production access** questionnaire (describe tester recruitment, feedback incorporated, and production readiness checks).

@@ -302,13 +302,7 @@ impl DesktopIpcServer {
                 Ok(Some(serde_json::json!({ "reset": true })))
             }
             DesktopIpcRequest::WipeLocalVault => {
-                let existing = self.core.list_snippets(false).map_err(|e| e.to_string())?;
-                for item in existing {
-                    if let Some(id) = item.id {
-                        self.core.delete_snippet(id, 0).map_err(|e| e.to_string())?;
-                    }
-                }
-                self.core.reset_context().map_err(|e| e.to_string())?;
+                self.core.wipe_local_data().map_err(|e| e.to_string())?;
                 Ok(Some(serde_json::json!({ "wiped": true })))
             }
         }

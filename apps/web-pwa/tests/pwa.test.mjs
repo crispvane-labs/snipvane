@@ -219,7 +219,7 @@ test("TriggerEngine JS fallback enforces macros, cursor placement, case propagat
   });
   assert.ok(meetHit);
   assert.equal(meetHit.insert_text, "Notes 2026-12-04 11:50 (Agenda):  done ");
-  assert.equal(meetHit.cursor_back_graphemes, 5); // " done" before trailing delimiter
+  assert.equal(meetHit.cursor_back_graphemes, 6); // " done" and the trailing delimiter
 
   // Secure field zeroes buffer and suppresses expansion
   adapter.setSecureField(true);

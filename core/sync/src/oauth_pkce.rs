@@ -77,10 +77,7 @@ pub fn build_custom_scheme_auth_url(
             "custom scheme redirect URI must be non-empty and contain `://`".to_string(),
         ));
     }
-    if trimmed.starts_with("http://")
-        && !trimmed.starts_with("http://127.0.0.1")
-        && !trimmed.starts_with("http://localhost")
-    {
+    if trimmed.starts_with("http://") && !is_loopback(trimmed) {
         return Err(SyncError::OAuth(
             "insecure non-loopback http:// redirect URI is not permitted".to_string(),
         ));
@@ -97,7 +94,7 @@ pub fn build_chrome_web_auth_flow_url(
     state: &str,
 ) -> Result<String, SyncError> {
     let trimmed = extension_redirect_uri.trim();
-    if !trimmed.starts_with("https://") || !trimmed.contains(".chromiumapp.org/") {
+    if !is_subdomain(trimmed, ".chromiumapp.org") {
         return Err(SyncError::OAuth(
             "Chrome extension redirect URI must be https://<id>.chromiumapp.org/...".to_string(),
         ));
@@ -116,16 +113,10 @@ pub fn build_web_extension_auth_url(
     state: &str,
 ) -> Result<String, SyncError> {
     let trimmed = extension_redirect_uri.trim();
-    if let Some(rest) = trimmed.strip_prefix("https://") {
-        let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
-        let host = host_port.split(':').next().unwrap_or("");
-        let is_chromium = host
-            .strip_suffix(".chromiumapp.org")
-            .is_some_and(|prefix| !prefix.is_empty());
-        let is_firefox = host
-            .strip_suffix(".extensions.allizom.org")
-            .is_some_and(|prefix| !prefix.is_empty());
-        if !is_chromium && !is_firefox {
+    if trimmed.starts_with("https://") {
+        if !is_subdomain(trimmed, ".chromiumapp.org")
+            && !is_subdomain(trimmed, ".extensions.allizom.org")
+        {
             return Err(SyncError::OAuth(
                 "WebExtension HTTPS redirect URI must use *.chromiumapp.org or *.extensions.allizom.org"
                     .to_string(),
@@ -154,15 +145,36 @@ pub fn build_web_pwa_auth_url(
 ) -> Result<String, SyncError> {
     let trimmed = pwa_redirect_uri.trim();
     let is_https = trimmed.starts_with("https://") && trimmed.len() > "https://".len();
-    let is_local_dev =
-        trimmed.starts_with("http://127.0.0.1") || trimmed.starts_with("http://localhost");
-    if !is_https && !is_local_dev {
+    if !is_https && !is_loopback(trimmed) {
         return Err(SyncError::OAuth(
             "Web Vault PWA redirect URI must use https:// (or localhost/127.0.0.1 for local dev)"
                 .to_string(),
         ));
     }
     Ok(build_google_auth_url(client_id, trimmed, pkce, state))
+}
+
+/// Returns the host of an address. An address with a user name (`user@host`) has none here, because the user name
+/// can be made to look like a trusted host.
+fn host<'a>(address: &'a str, scheme: &str) -> Option<&'a str> {
+    let authority = address
+        .strip_prefix(scheme)?
+        .split(['/', '\\', '?', '#'])
+        .next()?;
+    if authority.contains('@') {
+        return None;
+    }
+    authority.split(':').next()
+}
+
+fn is_loopback(address: &str) -> bool {
+    matches!(host(address, "http://"), Some("127.0.0.1" | "localhost"))
+}
+
+fn is_subdomain(address: &str, domain_with_dot: &str) -> bool {
+    host(address, "https://")
+        .and_then(|host| host.strip_suffix(domain_with_dot))
+        .is_some_and(|name| !name.is_empty())
 }
 
 /// Constructs form parameters for a public-client OAuth 2.0 PKCE token exchange (no client secret).

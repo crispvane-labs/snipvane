@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::time::Duration;
+use std::net::{TcpListener, TcpStream};
+use std::time::{Duration, Instant};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rand::RngCore;
@@ -14,6 +14,9 @@ use text_expander_sync::{
 use crate::DesktopError;
 
 const MAX_HTTP_REQUEST_BYTES: usize = 8192;
+
+/// How long one connection may take to send its request before the next one gets its turn.
+const CONNECTION_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Completed RFC 8252 authorization callback payload ready for public-client PKCE token exchange.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,38 +74,44 @@ impl LoopbackOAuthSession {
         &self.state
     }
 
-    /// Waits up to `timeout` for one HTTP callback request from the system browser.
+    /// Waits up to `timeout` for the callback of this sign-in. Browsers also open spare connections or ask for an
+    /// icon, and any other program can use the port, so requests without the right `state` do not end the sign-in.
     pub fn wait_for_callback(
         self,
         timeout: Duration,
     ) -> Result<LoopbackAuthorizationResult, DesktopError> {
-        let (mut stream, _) = accept_with_timeout(&self.listener, timeout)?;
-        let _ = stream.set_read_timeout(Some(timeout));
-        let _ = stream.set_write_timeout(Some(timeout));
-
-        handle_loopback_stream(
-            &mut stream,
-            &self.state,
-            &self.pkce.verifier,
-            &self.redirect_uri,
-        )
+        let deadline = Instant::now() + timeout;
+        loop {
+            let mut stream = accept_until(&self.listener, deadline)?;
+            let _ = stream.set_read_timeout(Some(CONNECTION_TIMEOUT));
+            let _ = stream.set_write_timeout(Some(CONNECTION_TIMEOUT));
+            let Ok(target) = read_request_target(&mut stream) else {
+                continue;
+            };
+            let result = answer_callback(
+                &mut stream,
+                &target,
+                &self.state,
+                &self.pkce.verifier,
+                &self.redirect_uri,
+            );
+            if parse_callback_query(&target).state.as_deref() == Some(self.state.as_str()) {
+                return result;
+            }
+        }
     }
 }
 
-fn accept_with_timeout(
-    listener: &TcpListener,
-    timeout: Duration,
-) -> Result<(std::net::TcpStream, std::net::SocketAddr), DesktopError> {
+fn accept_until(listener: &TcpListener, deadline: Instant) -> Result<TcpStream, DesktopError> {
     listener.set_nonblocking(true)?;
-    let start = std::time::Instant::now();
     loop {
         match listener.accept() {
-            Ok(pair) => {
-                let _ = pair.0.set_nonblocking(false);
-                return Ok(pair);
+            Ok((stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                return Ok(stream);
             }
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                if start.elapsed() >= timeout {
+                if Instant::now() >= deadline {
                     return Err(DesktopError::OAuth(
                         "timed out waiting for localhost OAuth callback".to_string(),
                     ));
@@ -122,17 +131,40 @@ pub fn handle_loopback_stream<S: Read + Write>(
     code_verifier: &str,
     redirect_uri: &str,
 ) -> Result<LoopbackAuthorizationResult, DesktopError> {
-    let mut buf = [0u8; MAX_HTTP_REQUEST_BYTES];
-    let read_bytes = stream.read(&mut buf)?;
-    if read_bytes == 0 {
+    let target = read_request_target(stream)?;
+    answer_callback(stream, &target, expected_state, code_verifier, redirect_uri)
+}
+
+/// Reads the first line of an HTTP request, which can arrive in pieces, and returns the address it asks for.
+fn read_request_target<S: Read>(stream: &mut S) -> Result<String, DesktopError> {
+    let mut request = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !request.contains(&b'\n') && request.len() < MAX_HTTP_REQUEST_BYTES {
+        let read_bytes = stream.read(&mut buf)?;
+        if read_bytes == 0 {
+            break;
+        }
+        request.extend_from_slice(&buf[..read_bytes]);
+    }
+    if request.is_empty() {
         return Err(DesktopError::OAuth(
             "empty HTTP callback received on loopback port".to_string(),
         ));
     }
 
-    let request_text = String::from_utf8_lossy(&buf[..read_bytes]);
+    let request_text = String::from_utf8_lossy(&request);
     let request_line = request_text.lines().next().unwrap_or("");
     let target = request_line.split_whitespace().nth(1).unwrap_or("");
+    Ok(target.to_string())
+}
+
+fn answer_callback<S: Write>(
+    stream: &mut S,
+    target: &str,
+    expected_state: &str,
+    code_verifier: &str,
+    redirect_uri: &str,
+) -> Result<LoopbackAuthorizationResult, DesktopError> {
     let parsed = parse_callback_query(target);
 
     if let Some(err) = parsed.error {

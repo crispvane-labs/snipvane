@@ -4,8 +4,14 @@ import { createExtensionDriveSyncClient, createHttpDriveTransport } from "./driv
 import { createExtensionEngine } from "./engine.js";
 import { revokeOAuthToken, runLaunchWebAuthFlow } from "./oauth-flow.js";
 import { createExtensionVaultStore, nextHlc, normalizeSnippet } from "./vault-store.js";
+// Service workers cannot load a module later, so this file has to be there even if the Rust code was not compiled.
+import * as compiledWasm from "../wasm/text_expander_wasm.js";
 
 const CONTENT_SCRIPT_ID = "txp-auto-expand";
+const FIELD_EDITING_FILE = "src/field-editing.js";
+
+/** All that a content script may ask for. It runs inside web pages, which must not get at the vault. */
+const CONTENT_SCRIPT_MESSAGES = new Set(["PROCESS_CHAR", "PROCESS_BACKSPACE", "RESET_CONTEXT"]);
 
 const STARTER_SNIPPETS = [
   {
@@ -29,12 +35,12 @@ const STARTER_SNIPPETS = [
 ];
 
 async function tryLoadOptionalWasm() {
+  if (typeof compiledWasm.default !== "function") {
+    return null;
+  }
   try {
-    const mod = await import("../wasm/text_expander_wasm.js");
-    if (typeof mod.default === "function") {
-      await mod.default();
-    }
-    return mod;
+    await compiledWasm.default();
+    return compiledWasm;
   } catch {
     return null;
   }
@@ -114,7 +120,7 @@ export function createBackgroundController({
     engine.setPaused(await store.isPaused());
   }
 
-  async function syncContentScripts() {
+  async function registerContentScripts() {
     const perms = await api.permissions.getAll();
     const matches = (perms?.origins || []).filter(
       (origin) => typeof origin === "string" && (origin.startsWith("https://") || origin.startsWith("http://localhost")),
@@ -129,7 +135,7 @@ export function createBackgroundController({
         {
           id: CONTENT_SCRIPT_ID,
           matches,
-          js: ["src/content-script.js"],
+          js: [FIELD_EDITING_FILE, "src/content-script.js"],
           runAt: "document_idle",
           allFrames: false,
           persistAcrossSessions: true,
@@ -139,9 +145,33 @@ export function createBackgroundController({
     return matches;
   }
 
-  async function insertIntoActiveTab(trigger, clipboardText = null) {
-    await ensureReady();
-    const expanded = engine.expandByTrigger(trigger, { clipboardText });
+  // Whether the pages of a site may use the extension, until the permissions change.
+  const approvals = new Map();
+  function isApproved(url) {
+    const { origin, protocol, hostname } = new URL(url);
+    if (!approvals.has(origin)) {
+      // Firefox leaves the port out of its patterns, and answers no for a pattern with a port.
+      const patterns = [...new Set([`${origin}/*`, `${protocol}//${hostname}/*`])];
+      const contains = (pattern) => api.permissions.contains({ origins: [pattern] }).catch(() => false);
+      approvals.set(
+        origin,
+        patterns.reduce((isFound, pattern) => isFound.then((found) => found || contains(pattern)), Promise.resolve(false)),
+      );
+    }
+    return approvals.get(origin);
+  }
+
+  // A changed permission and the popup both ask for this, at the same time.
+  let lastRegistration = Promise.resolve();
+  function syncContentScripts() {
+    approvals.clear();
+    lastRegistration = lastRegistration.catch(() => {}).then(registerContentScripts);
+    return lastRegistration;
+  }
+
+  async function insertIntoActiveTab({ trigger, hostname, clipboardText }) {
+    engine.setActiveApp(hostname || "");
+    const expanded = engine.expandByTrigger(trigger, { clipboardText: clipboardText || null });
     if (!expanded) {
       return { inserted: false, reason: "Snippet unavailable or excluded" };
     }
@@ -150,53 +180,21 @@ export function createBackgroundController({
     if (!tab || typeof tab.id !== "number") {
       return { inserted: false, reason: "No active browser tab found" };
     }
-    try {
-      const reply = await api.tabs.sendMessage(tab.id, {
-        type: "TXP_INSERT_TEXT",
-        text: expanded.text,
-        cursor_back_graphemes: expanded.cursor_back_graphemes,
-      });
-      if (reply && reply.inserted) {
-        return { inserted: true, text: expanded.text };
-      }
-    } catch {
-      // Content script not registered on this origin; use activeTab scripting fallback below.
+    const message = {
+      type: "TXP_INSERT_TEXT",
+      text: expanded.text,
+      cursor_back_graphemes: expanded.cursor_back_graphemes,
+    };
+    let reply = await api.tabs.sendMessage(tab.id, message).catch(() => null);
+    if (!reply) {
+      // There is no content script on sites that are not approved. Opening the popup gives access to this tab until it
+      // shows another page.
+      await api.scripting.executeScript({ target: { tabId: tab.id }, files: [FIELD_EDITING_FILE] });
+      reply = await api.tabs.sendMessage(tab.id, message);
     }
-
-    await api.scripting.executeScript({
-      target: { tabId: tab.id },
-      args: [expanded.text, expanded.cursor_back_graphemes || 0],
-      func: (textToInsert, cursorBack) => {
-        const el = document.activeElement;
-        if (!el) {
-          return false;
-        }
-        const tag = String(el.tagName || "").toUpperCase();
-        const type = String(el.type || "text").toLowerCase();
-        if (tag === "INPUT" && type === "password") {
-          return false;
-        }
-        if (tag === "INPUT" || tag === "TEXTAREA") {
-          const start = typeof el.selectionStart === "number" ? el.selectionStart : el.value.length;
-          const end = typeof el.selectionEnd === "number" ? el.selectionEnd : start;
-          el.value = el.value.slice(0, start) + textToInsert + el.value.slice(end);
-          const chars = Array.from(textToInsert);
-          const tailLen = chars.slice(Math.max(0, chars.length - cursorBack)).join("").length;
-          const nextPos = start + textToInsert.length - tailLen;
-          if (typeof el.setSelectionRange === "function") {
-            el.setSelectionRange(nextPos, nextPos);
-          }
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-          return true;
-        }
-        if (el.isContentEditable && typeof document.execCommand === "function") {
-          document.execCommand("insertText", false, textToInsert);
-          return true;
-        }
-        return false;
-      },
-    });
-    return { inserted: true, text: expanded.text };
+    return reply?.inserted
+      ? { inserted: true, text: expanded.text }
+      : { inserted: false, reason: reply?.reason || "No supported field focused" };
   }
 
   async function handleMessage(msg) {
@@ -314,10 +312,7 @@ export function createBackgroundController({
         return { ok: true, matches };
       }
       case "INSERT_INTO_ACTIVE_TAB": {
-        return {
-          ok: true,
-          ...(await insertIntoActiveTab(msg.trigger, msg.clipboardText || null)),
-        };
+        return { ok: true, ...(await insertIntoActiveTab(msg)) };
       }
       case "SAVE_OAUTH_CLIENT_ID": {
         await store.setOAuthClientId(msg.clientId);
@@ -336,10 +331,10 @@ export function createBackgroundController({
       case "SIGN_OUT": {
         const auth = await store.getSessionAuth();
         await store.clearSessionAuth();
-        if (auth?.accessToken) {
-          await revokeOAuthToken(auth.accessToken, fetchImpl).catch(() => false);
-        }
-        return { ok: true };
+        const revokedToken = auth?.accessToken
+          ? await revokeOAuthToken(auth.accessToken, fetchImpl).catch(() => false)
+          : false;
+        return { ok: true, revokedToken };
       }
       case "SYNC_NOW": {
         const auth = await store.getSessionAuth();
@@ -366,26 +361,49 @@ export function createBackgroundController({
           passphrase: msg.passphrase || null,
           keyBytes: msg.keyBytes || null,
         });
+        await reloadEngineFromStore();
         return { ok: true, ...result };
       }
       case "DELETE_ACCOUNT_AND_DATA": {
         const auth = await store.getSessionAuth();
-        await syncClient.deleteAccountAndCloudData({
+        const result = await syncClient.deleteAccountAndCloudData({
           accessToken: auth?.accessToken || null,
           revokeFn: (tok) => revokeOAuthToken(tok, fetchImpl),
         });
         engine.resetContext();
         engine.loadSnippets([]);
-        return { ok: true, wiped: true };
+        return { ok: true, wiped: true, ...result };
       }
       default:
         return { ok: false, error: `Unknown message type: ${msg?.type}` };
     }
   }
 
+  /**
+   * Answers a page of the extension, or the content script in a web page. A web page may only report what is typed, and
+   * only while its site is switched on.
+   */
+  async function handleRequest(msg, sender) {
+    try {
+      const isOwnPage = Boolean(sender?.url?.startsWith(api.runtime.getURL("")));
+      if (!isOwnPage) {
+        if (!CONTENT_SCRIPT_MESSAGES.has(msg?.type)) {
+          return { ok: false, error: "Only the pages of the extension may do this" };
+        }
+        if (!(await isApproved(sender.url))) {
+          return { ok: false, isApproved: false, error: "The extension is switched off on this site" };
+        }
+      }
+      return await handleMessage(msg);
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
   return {
     ensureReady,
     handleMessage,
+    handleRequest,
     syncContentScripts,
     store,
     getEngine: () => engine,
@@ -404,11 +422,8 @@ function registerRuntimeListeners() {
   const api = getBrowserApi();
   const controller = createBackgroundController({ api });
 
-  api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    controller
-      .handleMessage(msg)
-      .then((res) => sendResponse(res))
-      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+  api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    controller.handleRequest(msg, sender).then(sendResponse);
     return true;
   });
 

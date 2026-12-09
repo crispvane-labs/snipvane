@@ -27,7 +27,7 @@ pub enum StorageError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use text_expander_engine::{HlcTimestamp, PlatformKind, Snippet};
+    use text_expander_engine::{CaseMode, HlcTimestamp, PlatformKind, Snippet, TriggerBoundary};
 
     #[cfg(feature = "sqlite")]
     #[test]
@@ -67,6 +67,37 @@ mod tests {
         assert!(store.list_snippets(true).unwrap().is_empty());
         assert!(store.list_outbox().unwrap().is_empty());
         assert!(store.get_account_meta().unwrap().is_none());
+    }
+
+    /// The Swift code has a test with the same bytes, because each side reads what the other one wrote.
+    #[test]
+    fn compact_index_has_the_format_that_the_apple_apps_use() {
+        let id = 0x0011_2233_4455_6677_8899_aabb_ccdd_eeff_u128;
+        let mut snippet = Snippet::new(";é👋🏽", "a\n$|", HlcTimestamp::new(1, 0, "dev-1"));
+        snippet.id = uuid::Uuid::from_u128(id);
+        snippet.boundary = TriggerBoundary::Delimiter;
+        snippet.case_mode = CaseMode::PropagateCase;
+        snippet.app_exclusions = vec!["com.example.app".to_string()];
+
+        let mut expected = b"TXPX\x01\0\x01\0\0\0".to_vec();
+        expected.extend(id.to_be_bytes());
+        expected.extend([2, 2]);
+        expected.extend(b"\x0b\0\0\0;\xc3\xa9\xf0\x9f\x91\x8b\xf0\x9f\x8f\xbd");
+        expected.extend(b"\x04\0\0\0a\n$|");
+        expected.extend(b"\x01\0\0\0\x0f\0\0\0com.example.app");
+        assert_eq!(
+            CompactIndex::encode(std::slice::from_ref(&snippet)).unwrap(),
+            expected
+        );
+
+        let decoded = CompactIndex::decode(&expected).unwrap();
+        assert_eq!(decoded.entries().len(), 1);
+        assert_eq!(decoded.entries()[0].id, snippet.id);
+        assert_eq!(decoded.entries()[0].trigger, snippet.trigger);
+        assert_eq!(decoded.entries()[0].replacement, snippet.replacement);
+        assert_eq!(decoded.entries()[0].boundary, snippet.boundary);
+        assert_eq!(decoded.entries()[0].case_mode, snippet.case_mode);
+        assert_eq!(decoded.entries()[0].app_exclusions, snippet.app_exclusions);
     }
 
     #[test]
