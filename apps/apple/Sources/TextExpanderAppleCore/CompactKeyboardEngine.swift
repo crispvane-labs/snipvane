@@ -193,11 +193,26 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
     ///
     /// `olderContexts` are values that `contextBeforeCursor` had a moment ago. An app that shows one of them has not
     /// handled the latest keys yet, so the engine's own, newer text is kept.
-    public func syncContextBeforeCursor(_ precedingText: String, olderContexts: [String] = []) {
+    public func syncContextBeforeCursor(
+        _ precedingText: String,
+        olderContexts: [String] = [],
+        allowShorteningBuffer: Bool = true
+    ) {
         lock.withLock {
             let normalized = precedingText.replacingOccurrences(of: "\r\n", with: "\n")
                 .replacingOccurrences(of: "\r", with: "\n")
             let actual = Array(normalized.suffix(Self.maxBufferCharacters))
+            // External macOS AX trees (Chromium/Electron/WebKit contenteditable) often report either "" or a
+            // shorter leaf-node suffix (e.g. "j") while the engine already holds the true typed context ("helloj").
+            // Never truncate a live non-empty buffer to a shorter suffix (or empty string) from an untrusted AX source.
+            if !allowShorteningBuffer, !buffer.isEmpty {
+                if actual.isEmpty, !olderContexts.isEmpty {
+                    return
+                }
+                if !actual.isEmpty, actual.count < buffer.count, buffer.suffix(actual.count).elementsEqual(actual) {
+                    return
+                }
+            }
             func isAt(_ context: some BidirectionalCollection<Character>) -> Bool {
                 context.isEmpty ? actual.isEmpty : actual.suffix(context.count).elementsEqual(context)
             }
@@ -437,7 +452,7 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
         return switch boundary {
         case .immediate: true
         case .delimiter: isContextStartOfField
-        case .wordBoundary: true
+        case .wordBoundary: isContextStartOfField
         }
     }
 

@@ -436,7 +436,11 @@ public final class GlobalMacExpander: ObservableObject {
             }
             if let text, text != lastReportedText {
                 lastReportedText = text
-                engine.syncContextBeforeCursor(text, olderContexts: recentContexts.map(\.text))
+                engine.syncContextBeforeCursor(
+                    text,
+                    olderContexts: recentContexts.map(\.text),
+                    allowShorteningBuffer: false
+                )
             }
         }
         recentContexts.append((engine.contextBeforeCursor, now))
@@ -620,7 +624,8 @@ public final class GlobalMacExpander: ObservableObject {
                 paramVal,
                 &sliceRef
             ) == .success,
-            let sliceStr = sliceRef as? String {
+            let sliceStr = sliceRef as? String,
+            !sliceStr.isEmpty {
                 return sliceStr
             }
         }
@@ -631,7 +636,10 @@ public final class GlobalMacExpander: ObservableObject {
         {
             let ns = fullStr as NSString
             if cfRange.location <= ns.length {
-                return ns.substring(with: NSRange(location: startLoc, length: cfRange.location - startLoc))
+                let sub = ns.substring(with: NSRange(location: startLoc, length: cfRange.location - startLoc))
+                if !sub.isEmpty {
+                    return sub
+                }
             }
         }
         return nil

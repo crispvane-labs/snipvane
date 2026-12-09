@@ -220,6 +220,33 @@ final class GlobalMacExpanderTests: XCTestCase {
         nativeTyping.press(kVK_Delete)
         nativeTyping.type("jj")
         XCTAssertEqual(nativeTyping.app.rendered, "Alex Citizen‸")
+
+        // 4. Chromium/Electron partial leaf-node AX ("j" or "" mid-word) must NOT truncate "helloj" for Delimiter or Word Boundary.
+        for boundary in [AppleTriggerBoundary.delimiter, AppleTriggerBoundary.wordBoundary] {
+            let entry = CompactIndexEntry(trigger: "jj", replacement: "Alex Citizen", boundary: boundary)
+            let leafTyping = SimulatedTyping([entry])
+            leafTyping.type("hello")
+            leafTyping.constantReportedText = ""
+            leafTyping.type("j")
+            leafTyping.constantReportedText = "j"
+            leafTyping.type("j")
+            if boundary == .wordBoundary {
+                leafTyping.type(" ")
+                XCTAssertEqual(leafTyping.app.rendered, "hellojj ‸")
+            } else {
+                XCTAssertEqual(leafTyping.app.rendered, "hellojj‸")
+            }
+        }
+
+        // 5. Clicking at the end of "hello" in an AX-opaque app must NOT allow Word Boundary "jj " to expand mid-word.
+        let wbOpaque = SimulatedTyping([CompactIndexEntry(trigger: "jj", replacement: "Alex Citizen", boundary: .wordBoundary)])
+        wbOpaque.exposesText = false
+        wbOpaque.type("hello")
+        wbOpaque.click()
+        wbOpaque.type("jj ")
+        XCTAssertEqual(wbOpaque.app.rendered, "hellojj ‸")
+        wbOpaque.type("jj ")
+        XCTAssertEqual(wbOpaque.app.rendered, "hellojj Alex Citizen ‸")
     }
 
     func testAnAppThatAnswersSlowlyIsNotAskedForEveryKey() {
