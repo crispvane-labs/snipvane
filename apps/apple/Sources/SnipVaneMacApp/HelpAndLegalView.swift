@@ -13,6 +13,20 @@ public enum HelpLegalTab: String, CaseIterable, Identifiable {
     public var id: String { rawValue }
 }
 
+/// Plain-English entry describing one of SnipVane's trigger Match Modes for everyday users.
+public struct MatchModeGuideItem: Identifiable, Equatable, Sendable {
+    public let boundary: AppleTriggerBoundary
+    public let title: String
+    public let badge: String
+    public let plainSummary: String
+    public let howToUse: String
+    public let expandsExample: String
+    public let doesNotExpandExample: String
+    public let bestFor: String
+
+    public var id: AppleTriggerBoundary { boundary }
+}
+
 /// User-facing Help, Macro Cheat Sheet, Privacy Notice, ACL-Compliant Disclaimers,
 /// Open-Source Licenses, Trademark Notice, and Zero-PII Diagnostics window.
 public struct HelpAndLegalView: View {
@@ -59,7 +73,51 @@ public struct HelpAndLegalView: View {
             }
             .padding(16)
         }
-        .frame(width: 680, height: 560)
+        .frame(width: 700, height: 610)
+    }
+
+    public static let matchModeGuideItems: [MatchModeGuideItem] = [
+        MatchModeGuideItem(
+            boundary: .wordBoundary,
+            title: "Word Boundary (Space)",
+            badge: "Recommended Default",
+            plainSummary: "Waits until you finish typing your shortcut and press Space, Return, Tab, or punctuation (such as . or ,). Your space or punctuation is kept automatically.",
+            howToUse: "Type your shortcut as its own word, then press Space, Return, Tab, or punctuation to expand it.",
+            expandsExample: "\"ty \" → \"Thank you! \"   •   \"hello ty.\" → \"hello Thank you!.\"   •   \"(ty)\" → \"(Thank you!)\"",
+            doesNotExpandExample: "\"party \" stays \"party \" (never interrupts another word containing \"ty\").",
+            bestFor: "Everyday phrases, greetings, email sign-offs, and short letter triggers like \"ty\" or \"omw\"."
+        ),
+        MatchModeGuideItem(
+            boundary: .delimiter,
+            title: "Delimiter (After Space)",
+            badge: "Instant After Space",
+            plainSummary: "Expands immediately the moment you type the last letter of your shortcut—no Spacebar needed afterward—as long as it starts right after a Space, Return (new line), Tab, or in an empty text box.",
+            howToUse: "Start in an empty box, on a new line, or after pressing Space, then type your shortcut. It replaces right away on the last character.",
+            expandsExample: "Empty box \"ty\" → \"Thank you!\"   •   \"hello ty\" → \"hello Thank you!\"   •   New line \"ty\" → \"Thank you!\"",
+            doesNotExpandExample: "\"party\" stays \"party\"   •   \"hello.ty\" stays \"hello.ty\" (punctuation before the shortcut does not trigger it).",
+            bestFor: "Fast typing with no extra space afterward—ideal when inserting names, dates, or quick replies on the spot."
+        ),
+        MatchModeGuideItem(
+            boundary: .immediate,
+            title: "Immediate (Anywhere)",
+            badge: "Instant Everywhere",
+            plainSummary: "Expands immediately on the last letter no matter what sits right before it—even attached to another word, number, or symbol.",
+            howToUse: "Use a unique symbol prefix like \";\" or \"@\" so it never fires by mistake, then type it anywhere.",
+            expandsExample: "\";addr\" expands immediately anywhere—even right after text or symbols like \"home;addr\".",
+            doesNotExpandExample: "Watch out: Avoid plain-letter shortcuts like \"ty\" here, because typing \"party\" would turn into \"parThank you!\".",
+            bestFor: "Unique symbol shortcuts (such as \";sig\", \";date\", or \"@@\") that you want to work inside URLs, forms, or code."
+        ),
+    ]
+
+    public static func shortMatchHint(for boundary: AppleTriggerBoundary) -> String {
+        switch boundary {
+        case .wordBoundary:
+            return "Word Boundary: Press Space, Return, Tab, or punctuation after the trigger to expand (safest default)."
+        case .delimiter:
+            return "Delimiter: Expands instantly on the last letter after a Space, new line, Tab, or empty box (no Space needed after)."
+        case .immediate:
+            return "Immediate: Expands instantly anywhere, even mid-word (best with unique prefixes like ;sig or @@)."
+        }
     }
 
     // MARK: - Tab 1: Help & Macros
@@ -69,8 +127,8 @@ public struct HelpAndLegalView: View {
             VStack(alignment: .leading, spacing: 14) {
                 GroupBox("Quick Start") {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("1. Create a snippet with a short trigger (for example, ;date) and a replacement phrase.")
-                        Text("2. Try it immediately in the Live Test Pad by typing ;date followed by a space.")
+                        Text("1. Create a snippet with a short trigger (for example, ;date or ty) and a replacement phrase.")
+                        Text("2. Choose a Match mode (Word Boundary is the safest default) and test it immediately in the Live Test Pad.")
 #if MAC_APP_STORE
                         Text("3. Click Copy on any snippet in the Vault or Menu Bar icon to expand macros and copy the result to your clipboard.")
                         Text("4. Choose a custom Markdown folder anytime via Change Folder… (persisted securely with macOS Security-Scoped Bookmarks).")
@@ -80,6 +138,36 @@ public struct HelpAndLegalView: View {
 #endif
                     }
                     .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(6)
+                }
+
+                GroupBox("Match Modes — Choosing When a Snippet Expands") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("When creating a snippet, the Match menu controls when SnipVane swaps your shortcut for the full phrase. Imagine you create a snippet where typing \"ty\" expands to \"Thank you!\":")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        ForEach(Self.matchModeGuideItems) { item in
+                            matchModeCard(item)
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Quick Pick — Not Sure Which One to Choose?")
+                                .font(.callout.bold())
+                            Text("• Start with Word Boundary (Space) if you want SnipVane to wait until you press Space or punctuation.")
+                            Text("• Pick Delimiter (After Space) if you want instant expansion without pressing Space afterward, while staying safe inside normal words.")
+                            Text("• Pick Immediate (Anywhere) only for unique shortcuts like ;sig or @@ that you want to expand even attached to another word.")
+                            Text("• Tip: Try any snippet safely in the Live Test Pad on the right side of the main window before using it in emails or documents.")
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
+                    }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)
                 }
@@ -114,9 +202,10 @@ public struct HelpAndLegalView: View {
                             .padding(8)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
-                        Text("Plain .md files without YAML frontmatter also work automatically: the filename becomes the trigger and the file body becomes the replacement.")
+                        Text("Valid boundary values in YAML frontmatter: wordBoundary (Space/punctuation after), delimiter (instant after Space/new line/Tab), or immediate (instant anywhere). Plain .md files without YAML frontmatter also work automatically: the filename becomes the trigger and the file body becomes the replacement.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)
@@ -139,6 +228,36 @@ public struct HelpAndLegalView: View {
             }
             .padding(.trailing, 8)
         }
+    }
+
+    private func matchModeCard(_ item: MatchModeGuideItem) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text(item.title)
+                    .font(.callout.bold())
+                Text(item.badge)
+                    .font(.caption2.bold())
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.quaternary, in: Capsule())
+                    .foregroundStyle(.secondary)
+            }
+            Text(item.plainSummary)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("How to use: \(item.howToUse)")
+                Text("Expands: \(item.expandsExample)")
+                Text("Stays untouched: \(item.doesNotExpandExample)")
+                Text("Best for: \(item.bestFor)")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func macroRow(_ token: String, _ desc: String) -> some View {

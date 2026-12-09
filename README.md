@@ -2,7 +2,7 @@
 
 A privacy-first, offline-capable cross-platform text replacement and snippet expansion suite targeting **ChromeOS, Googlebook (Aluminium OS), HarmonyOS NEXT, macOS, iPadOS, iOS, visionOS, Android (mobile, Foldables, Samsung DeX, E-Ink tablets, GrapheneOS/LineageOS/`/e/OS`, Fire OS, Android XR), Windows (x64 & ARM64), Linux (x64, ARM64 & SteamOS Desktop), FreeBSD/OpenBSD, Cross-Browser MV3 WebExtensions (Chrome, Edge, Brave, Arc, Firefox, Safari), and a static Web Vault PWA**, powered by a shared **Rust core** and **client-side encrypted Google Drive (`appDataFolder`) sync**.
 
-See [ARCHITECTURE_PLAN.md](docs/ARCHITECTURE_PLAN.md) for the complete architecture, compatibility matrix, out-of-scope boundaries, and release roadmap, [STORE_RELEASE_KITS.md](docs/STORE_RELEASE_KITS.md) and [STORE_SUBMISSION_ANSWERS.md](docs/STORE_SUBMISSION_ANSWERS.md) for store-ready permission justifications and Data Safety / App Privacy copy, and [COMPLIANCE_CHECKLIST.md](compliance/COMPLIANCE_CHECKLIST.md) for verification status.
+See [MATCH_MODES_GUIDE.md](docs/MATCH_MODES_GUIDE.md) for a plain-English guide to SnipVane's three trigger match modes (**Word Boundary**, **Delimiter**, and **Immediate**) with everyday examples, [ARCHITECTURE_PLAN.md](docs/ARCHITECTURE_PLAN.md) for the complete architecture, compatibility matrix, out-of-scope boundaries, and release roadmap, [STORE_RELEASE_KITS.md](docs/STORE_RELEASE_KITS.md) and [STORE_SUBMISSION_ANSWERS.md](docs/STORE_SUBMISSION_ANSWERS.md) for store-ready permission justifications and Data Safety / App Privacy copy, and [COMPLIANCE_CHECKLIST.md](compliance/COMPLIANCE_CHECKLIST.md) for verification status.
 
 ## Rust Workspace Crates
 

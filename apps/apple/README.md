@@ -8,6 +8,7 @@ Swift 6 package (`TextExpanderApple`) providing the wire-compatible binary `TXPX
 - **Guideline 5.1.1(v) (Account Deletion):** Includes 1-tap confirmed **Delete Account & Synced Data** clearing Keychain tokens (`AppleKeychainBacking`), erasing the shared App Group `TXPX` index, and pairing with `../../web/account-deletion/index.html`.
 - **Keyboard Extension `< 30 MB` RAM Ceiling (`Allow Full Access OFF`):** `KeyboardExtensionController` operates completely offline reading only `compact_index.txpx`, checks `textDocumentProxy.isSecureTextEntry == true` to skip password fields, and overrides `didReceiveMemoryWarning()` to call `CompactKeyboardEngine.handleMemoryWarning()`.
 - **iPadOS & visionOS Quick Picker:** Includes `SpatialSnippetPickerView` for 1-tap snippet expansion and copy/paste alongside Split View and spatial window support.
+- **Built-In Plain-English Match Modes Guide:** The macOS **Help & Macros** window (`HelpAndLegalView.swift`, `⌘?`) and the inline hint beside the **Match** dropdown explain **Word Boundary (Space)**, **Delimiter (After Space)**, and **Immediate (Anywhere)** with everyday examples for non-technical users. See also [../../docs/MATCH_MODES_GUIDE.md](../../docs/MATCH_MODES_GUIDE.md).
 - **Xcode SDK & macOS Distribution:** Built and tested with Swift 6.4.2 / Xcode 27.2 (`>= Xcode 26` App Store Connect baseline). Global `CGEventTap` macOS builds (`drivers/macos-daemon`) are distributed outside the Mac App Store as **Developer ID signed + Apple Notarized**.
 
 ## Swift Package Verification & XCFramework Build

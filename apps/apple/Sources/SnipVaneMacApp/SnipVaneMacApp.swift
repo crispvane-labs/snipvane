@@ -236,7 +236,7 @@ private struct SnipVaneMainView: View {
                                         .allowsHitTesting(false)
                                 }
                             }
-                            HStack(spacing: 10) {
+                            HStack(spacing: 8) {
                                 Picker("Match", selection: $model.boundaryDraft) {
                                     Text("Word Boundary (Space)").tag(AppleTriggerBoundary.wordBoundary)
                                     Text("Delimiter (After Space)").tag(AppleTriggerBoundary.delimiter)
@@ -244,6 +244,15 @@ private struct SnipVaneMainView: View {
                                 }
                                 .pickerStyle(.menu)
                                 .frame(maxWidth: 215)
+                                Button {
+                                    helpLegalTab = .help
+                                    isHelpLegalPresented = true
+                                } label: {
+                                    Image(systemName: "questionmark.circle")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Learn the difference between Word Boundary, Delimiter, and Immediate")
+                                .accessibilityLabel("Open Match Modes guide in Help and Macros")
                                 Picker("Case", selection: $model.caseModeDraft) {
                                     Text("Exact").tag(AppleCaseMode.exact)
                                     Text("Ignore Case").tag(AppleCaseMode.caseInsensitive)
@@ -252,6 +261,10 @@ private struct SnipVaneMainView: View {
                                 .pickerStyle(.menu)
                                 .frame(maxWidth: 155)
                             }
+                            Text(HelpAndLegalView.shortMatchHint(for: model.boundaryDraft))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                             HStack {
                                 Button(model.editingEntryID == nil ? "Save Snippet" : "Update Snippet") {
                                     model.saveDraftSnippet()

@@ -17,7 +17,7 @@ Copy-paste-ready metadata for **App Store Connect (macOS)** aligned with the san
 
 ---
 
-## 2. Version Metadata (1.0.0)
+## 2. Version Metadata (1.0.6)
 
 ### Promotional Text (170 chars max)
 > Organize, search, and expand your Markdown text snippets offline with dynamic date, time, and clipboard macros—stored privately on your Mac.
@@ -35,6 +35,7 @@ SnipVane is a fast, privacy-first snippet vault and text expansion workspace for
 KEY FEATURES
 • Local-First Markdown Vault: Each snippet is stored as a clean, human-readable Markdown (.md) file in your chosen folder, making backup and portability effortless.
 • Instant Folder Sync: Automatically detects new, renamed, or edited .md files in your snippet folder so your vault stays up to date.
+• Flexible Match Modes & Built-In Help Guide: Choose Word Boundary (Space), Delimiter (After Space), or Immediate (Anywhere) per snippet, backed by a plain-English Match Modes guide in Help & Macros and an offline Live Test Pad.
 • Dynamic Macros: Expand snippets with live {{date}}, {{time}}, {{clipboard}}, and nested {{snippet:...}} placeholders.
 • One-Click Copy & Search: Quickly filter snippets by trigger or keyword and copy expanded output straight to your clipboard.
 • Optional End-to-End Encrypted Sync: Keep snippets in sync across devices using client-side encryption via your own Google Drive appDataFolder (never readable by third parties).
