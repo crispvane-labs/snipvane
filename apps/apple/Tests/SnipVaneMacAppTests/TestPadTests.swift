@@ -105,5 +105,38 @@ final class TestPadTests: XCTestCase {
         XCTAssertEqual(clipboardReads, 1)
         XCTAssertEqual(rendered, "ordinary typing Regards > copied‸")
     }
+
+    func testDelimiterDoesNotExpandMidWordForHelloJJInTestPad() {
+        textView.engine = CompactKeyboardEngine(entries: [
+            CompactIndexEntry(trigger: "jj", replacement: "Alex Citizen", boundary: .delimiter)
+        ])
+        type("hellojj")
+        XCTAssertEqual(rendered, "hellojj‸")
+
+        type(" jj")
+        XCTAssertEqual(rendered, "hellojj Alex Citizen‸")
+
+        // Back-to-back without whitespace after an expansion must not re-fire
+        type("jj")
+        XCTAssertEqual(rendered, "hellojj Alex Citizenjj‸")
+
+        // Newline starts a fresh delimiter boundary
+        type("\njj")
+        XCTAssertEqual(rendered, "hellojj Alex Citizenjj\nAlex Citizen‸")
+    }
+
+    func testWordBoundaryDoesNotExpandHelloJJWithoutTrailingDelimiterInTestPad() {
+        textView.engine = CompactKeyboardEngine(entries: [
+            CompactIndexEntry(trigger: "jj", replacement: "Alex Citizen", boundary: .wordBoundary)
+        ])
+        type("hellojj ")
+        XCTAssertEqual(rendered, "hellojj ‸")
+
+        type("jj")
+        XCTAssertEqual(rendered, "hellojj jj‸")
+
+        type(" ")
+        XCTAssertEqual(rendered, "hellojj Alex Citizen ‸")
+    }
 }
 #endif

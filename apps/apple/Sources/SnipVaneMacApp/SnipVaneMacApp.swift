@@ -238,19 +238,19 @@ private struct SnipVaneMainView: View {
                             }
                             HStack(spacing: 10) {
                                 Picker("Match", selection: $model.boundaryDraft) {
-                                    Text("Word Boundary").tag(AppleTriggerBoundary.wordBoundary)
-                                    Text("Immediate").tag(AppleTriggerBoundary.immediate)
-                                    Text("Delimiter").tag(AppleTriggerBoundary.delimiter)
+                                    Text("Word Boundary (Space)").tag(AppleTriggerBoundary.wordBoundary)
+                                    Text("Delimiter (After Space)").tag(AppleTriggerBoundary.delimiter)
+                                    Text("Immediate (Anywhere)").tag(AppleTriggerBoundary.immediate)
                                 }
                                 .pickerStyle(.menu)
-                                .frame(maxWidth: 185)
+                                .frame(maxWidth: 215)
                                 Picker("Case", selection: $model.caseModeDraft) {
                                     Text("Exact").tag(AppleCaseMode.exact)
                                     Text("Ignore Case").tag(AppleCaseMode.caseInsensitive)
                                     Text("Match Case").tag(AppleCaseMode.propagateCase)
                                 }
                                 .pickerStyle(.menu)
-                                .frame(maxWidth: 165)
+                                .frame(maxWidth: 155)
                             }
                             HStack {
                                 Button(model.editingEntryID == nil ? "Save Snippet" : "Update Snippet") {
@@ -281,8 +281,16 @@ private struct SnipVaneMainView: View {
                         ForEach(filteredEntries) { entry in
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.trigger)
-                                        .font(.system(.headline, design: .monospaced))
+                                    HStack(spacing: 6) {
+                                        Text(entry.trigger)
+                                            .font(.system(.headline, design: .monospaced))
+                                        Text(boundaryBadgeText(entry.boundary))
+                                            .font(.caption2)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(.quaternary, in: Capsule())
+                                            .foregroundStyle(.secondary)
+                                    }
                                     Text(entry.replacement)
                                         .font(.system(.caption, design: .monospaced))
                                         .foregroundStyle(.secondary)
@@ -508,6 +516,14 @@ private struct SnipVaneMainView: View {
             }
             .padding(20)
             .frame(width: 460)
+        }
+    }
+
+    private func boundaryBadgeText(_ boundary: AppleTriggerBoundary) -> String {
+        switch boundary {
+        case .wordBoundary: "Word"
+        case .delimiter: "Delimiter"
+        case .immediate: "Immediate"
         }
     }
 

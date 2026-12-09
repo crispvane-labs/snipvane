@@ -104,6 +104,9 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
     private var undoOnBackspace = true
     private var delimiterChars = defaultDelimiters
     private var lastUndo: UndoRecord?
+    /// Whether an empty `buffer` is confirmed to sit at the start of a text field (rather than an unknown
+    /// cursor position after a mouse click, arrow key, or app switch in an app that does not expose AX text).
+    private var isContextStartOfField = true
 
     public init(entries: [CompactIndexEntry] = []) {
         loadEntries(entries)
@@ -167,8 +170,10 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
         lock.withLock { undoOnBackspace = enabled }
     }
 
-    public func resetContext() {
-        lock.withLock { clearVolatileStateLocked() }
+    public func resetContext(isStartOfField: Bool = true) {
+        lock.withLock {
+            clearVolatileStateLocked(isStartOfField: isStartOfField)
+        }
     }
 
     /// Makes the next Backspace an ordinary one. Call this when the text after the caret changes.
@@ -197,7 +202,7 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
                 context.isEmpty ? actual.isEmpty : actual.suffix(context.count).elementsEqual(context)
             }
             if !isAt(buffer.suffix(Self.comparedCharacters)) {
-                if olderContexts.contains(where: { isAt($0) }) {
+                if !actual.isEmpty, olderContexts.contains(where: { !$0.isEmpty && isAt($0) }) {
                     return
                 }
                 // Undo only fits the place where the expansion was typed. If other text now precedes the caret, the
@@ -205,6 +210,7 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
                 lastUndo = nil
             }
             buffer = actual
+            isContextStartOfField = actual.count < Self.maxBufferCharacters
         }
     }
 
@@ -352,9 +358,10 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
         }
     }
 
-    private func clearVolatileStateLocked() {
+    private func clearVolatileStateLocked(isStartOfField: Bool = true) {
         buffer.removeAll(keepingCapacity: false)
         lastUndo = nil
+        isContextStartOfField = isStartOfField
     }
 
     private func isAppExcludedLocked(_ entry: CompactIndexEntry) -> Bool {
@@ -417,13 +424,20 @@ public final class CompactKeyboardEngine: @unchecked Sendable {
         return best
     }
 
-    /// Checks the character before the trigger. `nil` means the trigger starts the field.
+    /// Checks the character before the trigger. `nil` means nothing precedes the trigger in the buffer,
+    /// which only satisfies `.delimiter` when the engine knows the caret is genuinely at the start of the field.
     private func isBoundarySatisfied(_ boundary: AppleTriggerBoundary, previous: Character?) -> Bool {
-        guard let previous else { return true }
+        if let previous {
+            return switch boundary {
+            case .immediate: true
+            case .delimiter: previous.isWhitespace
+            case .wordBoundary: previous.isWhitespace || delimiterChars.contains(previous)
+            }
+        }
         return switch boundary {
         case .immediate: true
-        case .delimiter: previous.isWhitespace
-        case .wordBoundary: previous.isWhitespace || delimiterChars.contains(previous)
+        case .delimiter: isContextStartOfField
+        case .wordBoundary: true
         }
     }
 

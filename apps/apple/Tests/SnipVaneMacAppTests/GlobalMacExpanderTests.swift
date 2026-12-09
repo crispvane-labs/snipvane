@@ -188,6 +188,40 @@ final class GlobalMacExpanderTests: XCTestCase {
         XCTAssertEqual(typing.app.rendered, "This sentence takes more than a second to type Regards ok‸")
     }
 
+    func testDelimiterDoesNotExpandHelloJJInAppWithConstantEmptyAXTextOrAfterMouseClick() {
+        let delim = CompactIndexEntry(trigger: "jj", replacement: "Alex Citizen", boundary: .delimiter)
+
+        // 1. App that constantly reports "" via AX (Chromium/Electron contenteditable): "hellojj" must not expand.
+        let webTyping = SimulatedTyping([delim])
+        webTyping.constantReportedText = ""
+        webTyping.type("hellojj")
+        XCTAssertEqual(webTyping.app.rendered, "hellojj‸")
+        webTyping.type(" jj")
+        XCTAssertEqual(webTyping.app.rendered, "hellojj Alex Citizen‸")
+        // Waiting > 1s after expansion and typing "jj" without whitespace must not re-fire mid-word.
+        webTyping.wait(2)
+        webTyping.type("jj")
+        XCTAssertEqual(webTyping.app.rendered, "hellojj Alex Citizenjj‸")
+
+        // 2. AX-opaque app where user clicks at the end of existing "hello" and types "jj": must not expand mid-word.
+        let opaqueTyping = SimulatedTyping([delim])
+        opaqueTyping.exposesText = false
+        opaqueTyping.type("hello")
+        opaqueTyping.click()
+        opaqueTyping.type("jj")
+        XCTAssertEqual(opaqueTyping.app.rendered, "hellojj‸")
+        opaqueTyping.type(" jj")
+        XCTAssertEqual(opaqueTyping.app.rendered, "hellojj Alex Citizen‸")
+
+        // 3. Native AX app: clearing back to empty field within 1s still allows start-of-field Delimiter.
+        let nativeTyping = SimulatedTyping([delim])
+        nativeTyping.type("hi")
+        nativeTyping.press(kVK_Delete)
+        nativeTyping.press(kVK_Delete)
+        nativeTyping.type("jj")
+        XCTAssertEqual(nativeTyping.app.rendered, "Alex Citizen‸")
+    }
+
     func testAnAppThatAnswersSlowlyIsNotAskedForEveryKey() {
         let typing = SimulatedTyping([signature])
         typing.answerDelay = 0.1

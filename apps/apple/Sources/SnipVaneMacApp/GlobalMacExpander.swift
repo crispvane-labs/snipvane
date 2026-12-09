@@ -415,7 +415,7 @@ public final class GlobalMacExpander: ObservableObject {
     // MARK: - Keeping up with the app
 
     private func resetContext() {
-        engine.resetContext()
+        engine.resetContext(isStartOfField: false)
         recentContexts = []
         lastReportedText = nil
         ignoresReportedTextUntil = 0
@@ -458,7 +458,12 @@ public final class GlobalMacExpander: ObservableObject {
         pendingReplacement = nil
         replacement()
         // While the app works through these keys, it reports text that is neither the old nor the new one.
-        ignoresReportedTextUntil = max(ignoresReportedTextUntil, system.now() + Self.longestLag)
+        let now = system.now()
+        if lastReportedText != "" {
+            lastReportedText = nil
+        }
+        recentContexts = [(engine.contextBeforeCursor, now)]
+        ignoresReportedTextUntil = max(ignoresReportedTextUntil, now + Self.longestLag)
     }
 
     /// Presses the keys that turn the text at the caret into `text`.
@@ -583,7 +588,26 @@ public final class GlobalMacExpander: ObservableObject {
         }
 
         if cfRange.location == 0 {
-            return ""
+            // Chromium, Electron, and WebKit rich-text editors frequently report `location == 0` on
+            // sub-node transitions even while text exists before the caret. Only treat `location == 0`
+            // as verified start-of-field when the element also confirms zero characters (or empty value).
+            var countRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(
+                element,
+                kAXNumberOfCharactersAttribute as CFString,
+                &countRef
+            ) == .success,
+               let count = countRef as? Int
+            {
+                return count == 0 ? "" : nil
+            }
+            var valRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valRef) == .success,
+               let fullStr = valRef as? String
+            {
+                return fullStr.isEmpty ? "" : nil
+            }
+            return nil
         }
 
         let startLoc = max(0, cfRange.location - CompactKeyboardEngine.maxBufferCharacters)

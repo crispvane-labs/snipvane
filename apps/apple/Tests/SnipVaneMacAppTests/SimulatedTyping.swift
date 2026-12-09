@@ -207,6 +207,18 @@ final class SimulatedTyping {
         clock += seconds
     }
 
+    func click() {
+        clock += keyInterval
+        let event = CGEvent(
+            mouseEventSource: nil,
+            mouseType: .leftMouseDown,
+            mouseCursorPosition: .zero,
+            mouseButton: .left
+        )!
+        _ = expander.handleTapEvent(type: .leftMouseDown, event: event)
+        runScheduledWork()
+    }
+
     private func runScheduledWork() {
         while runsScheduledWork, !scheduled.isEmpty {
             scheduled.removeFirst()()
