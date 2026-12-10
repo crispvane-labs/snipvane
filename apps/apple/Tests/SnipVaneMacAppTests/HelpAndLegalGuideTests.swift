@@ -73,6 +73,46 @@ final class HelpAndLegalGuideTests: XCTestCase {
         XCTAssertEqual(try typeText("party", into: immediateWordEngine), "parThank you!")
     }
 
+    func testBundledLegalAndPrivacyDocumentsRenderWithoutRawMarkdownSyntax() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // SnipVaneMacAppTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // apple
+            .deletingLastPathComponent() // apps
+            .deletingLastPathComponent() // repo
+
+        let filenames = [
+            "PRIVACY.md",
+            "SECURITY.md",
+            "TRADEMARK_NOTICE.md",
+            "LICENSE",
+            "THIRD_PARTY_NOTICES.md",
+        ]
+
+        for filename in filenames {
+            let fileURL = repoRoot.appendingPathComponent(filename)
+            let raw = try String(contentsOf: fileURL, encoding: .utf8)
+            let blocks = HelpDocumentRenderer.parse(raw)
+            XCTAssertFalse(blocks.isEmpty, "\(filename) must parse into non-empty blocks")
+
+            let rendered = HelpDocumentRenderer.plainText(from: raw)
+            XCTAssertFalse(rendered.isEmpty, "\(filename) must render non-empty text")
+            XCTAssertFalse(rendered.contains("**"), "\(filename) still contains raw ** bold markers")
+            XCTAssertFalse(rendered.contains("```"), "\(filename) still contains raw code fences")
+            XCTAssertFalse(rendered.contains("===="), "\(filename) still contains raw === underlines")
+            XCTAssertFalse(rendered.contains("----"), "\(filename) still contains raw --- underlines")
+            XCTAssertFalse(rendered.contains("| :---"), "\(filename) still contains raw table alignment rows")
+            XCTAssertFalse(rendered.contains("`"), "\(filename) still contains raw backticks")
+
+            for line in rendered.components(separatedBy: "\n") {
+                XCTAssertFalse(line.hasPrefix("# "), "\(filename) still contains raw '# ' heading: \(line)")
+                XCTAssertFalse(line.hasPrefix("## "), "\(filename) still contains raw '## ' heading: \(line)")
+                XCTAssertFalse(line.hasPrefix("### "), "\(filename) still contains raw '### ' heading: \(line)")
+                XCTAssertFalse(line.hasPrefix("- "), "\(filename) still contains raw '- ' bullet: \(line)")
+            }
+        }
+    }
+
     private func typeText(_ text: String, into engine: CompactKeyboardEngine) throws -> String {
         var output = ""
         for ch in text {

@@ -27,6 +27,333 @@ public struct MatchModeGuideItem: Identifiable, Equatable, Sendable {
     public var id: AppleTriggerBoundary { boundary }
 }
 
+/// Structured native block parsed from a bundled Markdown or plain-text document so Help, Privacy,
+/// and Legal tabs render with consistent macOS typography (no raw `#`, `**`, `---`, or pipe-table markup).
+public enum HelpDocumentBlock: Equatable, Sendable {
+    case title(String)
+    case heading(String)
+    case paragraph(String)
+    case bullet(String)
+    case numbered(String, String)
+    case note(String)
+    case tableHeader([String])
+    case tableRow([String])
+    case command(String)
+    case divider
+}
+
+/// Deterministic, zero-dependency converter from bundled Markdown/plain-text governance documents
+/// into clean native SwiftUI blocks and styled `AttributedString` runs.
+public enum HelpDocumentRenderer {
+    public static func parse(_ raw: String) -> [HelpDocumentBlock] {
+        let lines = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+
+        var blocks: [HelpDocumentBlock] = []
+        var paragraphBuffer: [String] = []
+        var inCodeFence = false
+        var codeBuffer: [String] = []
+        var index = 0
+
+        func flushParagraph() {
+            guard !paragraphBuffer.isEmpty else { return }
+            let joined = paragraphBuffer.joined(separator: " ")
+            if !joined.isEmpty {
+                blocks.append(.paragraph(joined))
+            }
+            paragraphBuffer.removeAll()
+        }
+
+        while index < lines.count {
+            let rawLine = lines[index]
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.hasPrefix("```") {
+                flushParagraph()
+                if inCodeFence {
+                    let body = codeBuffer.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !body.isEmpty {
+                        blocks.append(.command(body))
+                    }
+                    codeBuffer.removeAll()
+                    inCodeFence = false
+                } else {
+                    inCodeFence = true
+                }
+                index += 1
+                continue
+            }
+
+            if inCodeFence {
+                codeBuffer.append(rawLine)
+                index += 1
+                continue
+            }
+
+            if trimmed.isEmpty {
+                flushParagraph()
+                index += 1
+                continue
+            }
+
+            // Setext underline headings (e.g. LICENSE "=====" or "-----")
+            if index + 1 < lines.count {
+                let nextTrimmed = lines[index + 1].trimmingCharacters(in: .whitespaces)
+                if isRepeatedChar(nextTrimmed, char: "=", minCount: 3) {
+                    flushParagraph()
+                    blocks.append(.title(trimmed))
+                    index += 2
+                    continue
+                }
+                if isRepeatedChar(nextTrimmed, char: "-", minCount: 3), !trimmed.hasPrefix("|") {
+                    flushParagraph()
+                    blocks.append(.heading(trimmed))
+                    index += 2
+                    continue
+                }
+            }
+
+            // Horizontal rule (---, ***, ___)
+            if isHorizontalRule(trimmed) {
+                flushParagraph()
+                if blocks.last != .divider {
+                    blocks.append(.divider)
+                }
+                index += 1
+                continue
+            }
+
+            // ATX headings (#, ##, ###, ...)
+            if let heading = parseATXHeading(trimmed) {
+                flushParagraph()
+                if heading.level == 1 {
+                    blocks.append(.title(heading.text))
+                } else {
+                    blocks.append(.heading(heading.text))
+                }
+                index += 1
+                continue
+            }
+
+            // Markdown pipe tables
+            if trimmed.hasPrefix("|"), trimmed.hasSuffix("|") {
+                flushParagraph()
+                if isTableSeparatorRow(trimmed) {
+                    index += 1
+                    continue
+                }
+                let cells = parseTableCells(trimmed)
+                let nextIsSeparator = (index + 1 < lines.count) && isTableSeparatorRow(lines[index + 1].trimmingCharacters(in: .whitespaces))
+                if nextIsSeparator {
+                    blocks.append(.tableHeader(cells))
+                } else if !cells.isEmpty {
+                    blocks.append(.tableRow(cells))
+                }
+                index += 1
+                continue
+            }
+
+            // Blockquote (> ...)
+            if trimmed.hasPrefix(">") {
+                flushParagraph()
+                let noteBody = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
+                if !noteBody.isEmpty {
+                    blocks.append(.note(noteBody))
+                }
+                index += 1
+                continue
+            }
+
+            // Unordered bullet (- ... or * ...)
+            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                flushParagraph()
+                let item = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                if !item.isEmpty {
+                    blocks.append(.bullet(item))
+                }
+                index += 1
+                continue
+            }
+
+            // Ordered list item (1. ...)
+            if let numbered = parseNumberedItem(trimmed) {
+                flushParagraph()
+                blocks.append(.numbered(numbered.prefix, numbered.body))
+                index += 1
+                continue
+            }
+
+            // Metadata key-value lines ending with Markdown hard break ("  ") stay on their own paragraph
+            if rawLine.hasSuffix("  ") {
+                flushParagraph()
+                blocks.append(.paragraph(trimmed))
+                index += 1
+                continue
+            }
+
+            paragraphBuffer.append(trimmed)
+            index += 1
+        }
+
+        flushParagraph()
+        if inCodeFence {
+            let body = codeBuffer.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty {
+                blocks.append(.command(body))
+            }
+        }
+        return blocks
+    }
+
+    /// Converts inline Markdown (`**bold**`, `*italic*`, `` `code` ``, `[label](url)`) into clean native
+    /// `AttributedString` runs using the app's unified `.callout` font without any raw Markdown symbols.
+    public static func inlineAttributedString(_ raw: String, baseFont: Font = .callout) -> AttributedString {
+        let normalized = stripLinksAndBackticks(raw)
+        var result = AttributedString()
+        var remaining = normalized[...]
+
+        while !remaining.isEmpty {
+            if remaining.hasPrefix("**"),
+               let closing = remaining.dropFirst(2).range(of: "**")
+            {
+                let boldText = String(remaining[remaining.index(remaining.startIndex, offsetBy: 2)..<closing.lowerBound])
+                var segment = AttributedString(boldText)
+                segment.font = baseFont.bold()
+                result.append(segment)
+                remaining = remaining[closing.upperBound...]
+                continue
+            }
+
+            if remaining.hasPrefix("*"),
+               !remaining.hasPrefix("**"),
+               let closing = remaining.dropFirst(1).range(of: "*")
+            {
+                let italicText = String(remaining[remaining.index(after: remaining.startIndex)..<closing.lowerBound])
+                if !italicText.isEmpty && !italicText.hasPrefix(" ") && !italicText.hasSuffix(" ") {
+                    var segment = AttributedString(italicText)
+                    segment.font = baseFont.italic()
+                    result.append(segment)
+                    remaining = remaining[closing.upperBound...]
+                    continue
+                }
+            }
+
+            // Consume up to the next potential '*' marker
+            let nextStar = remaining.dropFirst().firstIndex(of: "*") ?? remaining.endIndex
+            var segment = AttributedString(String(remaining[..<nextStar]))
+            segment.font = baseFont
+            result.append(segment)
+            remaining = remaining[nextStar...]
+        }
+
+        return result
+    }
+
+    /// Plain-text projection of a parsed document (useful for verifying zero raw Markdown markers remain).
+    public static func plainText(from markdown: String) -> String {
+        parse(markdown).compactMap { block -> String? in
+            switch block {
+            case .title(let text), .heading(let text), .paragraph(let text), .note(let text), .command(let text):
+                return String(inlineAttributedString(text).characters)
+            case .bullet(let text):
+                return "• " + String(inlineAttributedString(text).characters)
+            case .numbered(let prefix, let text):
+                return "\(prefix) " + String(inlineAttributedString(text).characters)
+            case .tableHeader(let cells), .tableRow(let cells):
+                return cells.map { String(inlineAttributedString($0).characters) }.joined(separator: " — ")
+            case .divider:
+                return nil
+            }
+        }.joined(separator: "\n")
+    }
+
+    private static func stripLinksAndBackticks(_ text: String) -> String {
+        var output = ""
+        var i = text.startIndex
+        while i < text.endIndex {
+            if text[i] == "[",
+               let closeBracket = text[text.index(after: i)...].firstIndex(of: "]")
+            {
+                let afterBracket = text.index(after: closeBracket)
+                if afterBracket < text.endIndex,
+                   text[afterBracket] == "(",
+                   let closeParen = text[text.index(after: afterBracket)...].firstIndex(of: ")")
+                {
+                    let label = String(text[text.index(after: i)..<closeBracket])
+                    let url = String(text[text.index(after: afterBracket)..<closeParen])
+                    if label == url || !url.contains("://") {
+                        output += label
+                    } else {
+                        output += "\(label) (\(url))"
+                    }
+                    i = text.index(after: closeParen)
+                    continue
+                }
+            }
+            if text[i] != "`" {
+                output.append(text[i])
+            }
+            i = text.index(after: i)
+        }
+        return output
+    }
+
+    private static func isRepeatedChar(_ text: String, char: Character, minCount: Int) -> Bool {
+        text.count >= minCount && text.allSatisfy { $0 == char }
+    }
+
+    private static func isHorizontalRule(_ text: String) -> Bool {
+        let stripped = text.replacingOccurrences(of: " ", with: "")
+        return isRepeatedChar(stripped, char: "-", minCount: 3)
+            || isRepeatedChar(stripped, char: "*", minCount: 3)
+            || isRepeatedChar(stripped, char: "_", minCount: 3)
+    }
+
+    private static func parseATXHeading(_ text: String) -> (level: Int, text: String)? {
+        var hashes = 0
+        var idx = text.startIndex
+        while idx < text.endIndex && text[idx] == "#" && hashes < 6 {
+            hashes += 1
+            idx = text.index(after: idx)
+        }
+        guard hashes > 0, idx < text.endIndex, text[idx] == " " else { return nil }
+        let content = String(text[text.index(after: idx)...]).trimmingCharacters(in: .whitespaces)
+        guard !content.isEmpty else { return nil }
+        return (hashes, content)
+    }
+
+    private static func isTableSeparatorRow(_ text: String) -> Bool {
+        guard text.hasPrefix("|"), text.hasSuffix("|") else { return false }
+        let inner = text.dropFirst().dropLast()
+        let parts = inner.split(separator: "|")
+        guard !parts.isEmpty else { return false }
+        return parts.allSatisfy { part in
+            let t = part.trimmingCharacters(in: .whitespaces)
+            return !t.isEmpty && t.allSatisfy { $0 == "-" || $0 == ":" }
+        }
+    }
+
+    private static func parseTableCells(_ text: String) -> [String] {
+        text.dropFirst().dropLast()
+            .split(separator: "|", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func parseNumberedItem(_ text: String) -> (prefix: String, body: String)? {
+        guard let dotIdx = text.firstIndex(of: ".") else { return nil }
+        let digits = text[..<dotIdx]
+        guard !digits.isEmpty, digits.allSatisfy(\.isNumber) else { return nil }
+        let afterDot = text.index(after: dotIdx)
+        guard afterDot < text.endIndex, text[afterDot] == " " else { return nil }
+        let body = String(text[text.index(after: afterDot)...]).trimmingCharacters(in: .whitespaces)
+        guard !body.isEmpty else { return nil }
+        return ("\(digits).", body)
+    }
+}
+
 /// User-facing Help, Macro Cheat Sheet, Privacy Notice, ACL-Compliant Disclaimers,
 /// Open-Source Licenses, Trademark Notice, and Zero-PII Diagnostics window.
 public struct HelpAndLegalView: View {
@@ -156,12 +483,13 @@ public struct HelpAndLegalView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Quick Pick — Not Sure Which One to Choose?")
                                 .font(.callout.bold())
+                                .foregroundStyle(.primary)
                             Text("• Start with Word Boundary (Space) if you want SnipVane to wait until you press Space or punctuation.")
                             Text("• Pick Delimiter (After Space) if you want instant expansion without pressing Space afterward, while staying safe inside normal words.")
                             Text("• Pick Immediate (Anywhere) only for unique shortcuts like ;sig or @@ that you want to expand even attached to another word.")
                             Text("• Tip: Try any snippet safely in the Live Test Pad on the right side of the main window before using it in emails or documents.")
                         }
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(8)
@@ -204,13 +532,14 @@ public struct HelpAndLegalView: View {
                         Notes {{date}}:
                         - $|
                         """)
-                            .font(.system(.caption, design: .monospaced))
+                            .font(.callout)
+                            .foregroundStyle(.primary)
                             .textSelection(.enabled)
                             .padding(8)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
+                            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
                         Text("Valid boundary values in YAML frontmatter: wordBoundary (Space/punctuation after), delimiter (instant after Space/new line/Tab), or immediate (instant anywhere). Plain .md files without YAML frontmatter also work automatically: the filename becomes the trigger and the file body becomes the replacement.")
-                            .font(.caption)
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -224,18 +553,18 @@ public struct HelpAndLegalView: View {
                         Text("• ⌘N — Focus New Snippet trigger field   • ⌘F — Search snippets   • ⌘? — Open Help & Legal")
                             .font(.callout)
                         Text("• App Sandbox Folder Access: Use Change Folder… to grant persistent read/write access to any folder on your Mac via macOS Security-Scoped Bookmarks.")
-                            .font(.caption)
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
 #else
                         Text("• ⌘N — Focus New Snippet trigger field   • ⌘F — Search snippets   • ⌘⇧P — Pause / Resume   • ⌘? — Open Help & Legal")
                             .font(.callout)
                         Text("• Password Protection: SnipVane automatically pauses and clears its volatile buffer whenever macOS Secure Input is active (password fields, Keychain, terminal sudo).")
-                            .font(.caption)
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Text("• After Updating SnipVane: If system-wide expansion stops after replacing SnipVane.app, toggle SnipVane off and back on in System Settings → Privacy & Security → Accessibility.")
-                            .font(.caption)
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
 #endif
@@ -269,7 +598,7 @@ public struct HelpAndLegalView: View {
                 Text("Stays untouched: \(item.doesNotExpandExample)")
                 Text("Best for: \(item.bestFor)")
             }
-            .font(.caption)
+            .font(.callout)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -281,7 +610,7 @@ public struct HelpAndLegalView: View {
     private func macroRow(_ token: String, _ desc: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text(token)
-                .font(.system(.caption, design: .monospaced).bold())
+                .font(.callout.bold())
                 .frame(width: 145, alignment: .leading)
             Text(desc)
                 .font(.callout)
@@ -307,13 +636,13 @@ public struct HelpAndLegalView: View {
                 }
 
                 bundledDocumentBox(
-                    title: "Privacy Policy (PRIVACY.md)",
+                    title: "Privacy Policy",
                     filename: "PRIVACY.md",
                     fallback: "SnipVane operates 100% local-first with zero developer-operated servers and zero personal data collection."
                 )
 
                 bundledDocumentBox(
-                    title: "Security & Vulnerability Reporting (SECURITY.md — EU CRA Art. 14)",
+                    title: "Security & Vulnerability Reporting (EU CRA Art. 14)",
                     filename: "SECURITY.md",
                     fallback: "Report suspected security vulnerabilities privately via GitHub Private Vulnerability Reporting on crispvane-labs/snipvane."
                 )
@@ -335,7 +664,7 @@ public struct HelpAndLegalView: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                         Text("Independent Software Non-Affiliation: SnipVane is an independent software project and is not affiliated with, endorsed by, or sponsored by Apple Inc., Alphabet Inc., Google LLC, Microsoft Corporation, Mozilla Foundation, or Huawei Device Co. All trademarks remain the property of their respective owners.")
-                            .font(.caption)
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -343,21 +672,21 @@ public struct HelpAndLegalView: View {
                 }
 
                 bundledDocumentBox(
-                    title: "Trademark & Brand Notice (TRADEMARK_NOTICE.md)",
+                    title: "Trademark & Brand Notice",
                     filename: "TRADEMARK_NOTICE.md",
                     fallback: "The SnipVane name, logo, and icon assets are reserved and not licensed under MIT or Apache-2.0."
                 )
 
                 bundledDocumentBox(
-                    title: "Open-Source License (LICENSE)",
+                    title: "Open-Source License",
                     filename: "LICENSE",
                     fallback: "Dual-licensed under MIT OR Apache-2.0."
                 )
 
                 bundledDocumentBox(
-                    title: "Third-Party Open-Source Notices (THIRD_PARTY_NOTICES.md)",
+                    title: "Third-Party Open-Source Notices",
                     filename: "THIRD_PARTY_NOTICES.md",
-                    fallback: "Third-party open-source component notices are included in the repository THIRD_PARTY_NOTICES.md."
+                    fallback: "Third-party open-source component notices are included in the repository Third-Party Open-Source Notices."
                 )
             }
             .padding(.trailing, 8)
@@ -379,7 +708,7 @@ public struct HelpAndLegalView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Text("Copyright © 2026 Crispvane Labs Contributors • MIT OR Apache-2.0")
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -422,7 +751,7 @@ public struct HelpAndLegalView: View {
                         .buttonStyle(.bordered)
                         if !copiedNotice.isEmpty {
                             Text(copiedNotice)
-                                .font(.caption)
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -455,15 +784,93 @@ public struct HelpAndLegalView: View {
 
     private func bundledDocumentBox(title: String, filename: String, fallback: String) -> some View {
         let text = loadBundledLegalText(filename) ?? fallback
+        let blocks = HelpDocumentRenderer.parse(text)
         return GroupBox(title) {
             ScrollView {
-                Text(text)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                        formattedBlockView(block)
+                    }
+                }
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 6)
             }
-            .frame(maxHeight: 150)
+            .frame(maxHeight: 220)
             .padding(6)
+        }
+    }
+
+    @ViewBuilder
+    private func formattedBlockView(_ block: HelpDocumentBlock) -> some View {
+        switch block {
+        case .title(let text):
+            Text(HelpDocumentRenderer.inlineAttributedString(text, baseFont: .headline))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        case .heading(let text):
+            Text(HelpDocumentRenderer.inlineAttributedString(text, baseFont: .callout.bold()))
+                .foregroundStyle(.primary)
+                .padding(.top, 4)
+                .fixedSize(horizontal: false, vertical: true)
+        case .paragraph(let text):
+            Text(HelpDocumentRenderer.inlineAttributedString(text, baseFont: .callout))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        case .bullet(let text):
+            HStack(alignment: .top, spacing: 6) {
+                Text("•")
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                Text(HelpDocumentRenderer.inlineAttributedString(text, baseFont: .callout))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .numbered(let prefix, let text):
+            HStack(alignment: .top, spacing: 6) {
+                Text(prefix)
+                    .font(.callout.bold())
+                    .foregroundStyle(.primary)
+                Text(HelpDocumentRenderer.inlineAttributedString(text, baseFont: .callout))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .note(let text):
+            Text(HelpDocumentRenderer.inlineAttributedString(text, baseFont: .callout))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 8)
+                .fixedSize(horizontal: false, vertical: true)
+        case .tableHeader(let cells):
+            Text(cells.map { String(HelpDocumentRenderer.inlineAttributedString($0).characters) }.joined(separator: "  •  "))
+                .font(.callout.bold())
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        case .tableRow(let cells):
+            if let first = cells.first, cells.count > 1 {
+                HStack(alignment: .top, spacing: 6) {
+                    Text("•")
+                        .font(.callout)
+                        .foregroundStyle(.primary)
+                    Text(HelpDocumentRenderer.inlineAttributedString("**\(first):** " + cells.dropFirst().joined(separator: " — "), baseFont: .callout))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if let only = cells.first {
+                Text(HelpDocumentRenderer.inlineAttributedString(only, baseFont: .callout))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .command(let text):
+            Text(text)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
+                .fixedSize(horizontal: false, vertical: true)
+        case .divider:
+            Divider()
+                .padding(.vertical, 2)
         }
     }
 
