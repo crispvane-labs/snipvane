@@ -23,8 +23,12 @@ struct SnipVaneMacApp: App {
         let vaultDir = appSupport.appendingPathComponent("SnipVane", isDirectory: true)
         let appGroupStore = AppGroupIndexStore(containerURL: vaultDir)
 
-        let snippetsFolder = MarkdownSnippetStore.resolvedInitialFolderURL()
-        let mdStore = MarkdownSnippetStore(folderURL: snippetsFolder, deleteFile: MarkdownSnippetStore.moveToTrash)
+        let resolvedFolder = MarkdownSnippetStore.resolvedInitialFolder()
+        let mdStore = MarkdownSnippetStore(
+            folderURL: resolvedFolder.url,
+            isSecurityScopedActive: resolvedFolder.isSecurityScopedActive,
+            deleteFile: MarkdownSnippetStore.moveToTrash
+        )
         let model = AppleVaultViewModel(
             keychain: AppleKeychainBacking(),
             appGroupStore: appGroupStore,

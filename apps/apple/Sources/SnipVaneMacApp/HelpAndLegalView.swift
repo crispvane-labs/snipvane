@@ -186,8 +186,15 @@ public struct HelpAndLegalView: View {
 
                 GroupBox("Markdown (.md) Snippets Folder") {
                     VStack(alignment: .leading, spacing: 6) {
+#if MAC_APP_STORE
+                        Text("Each snippet is saved as an individual .md file in SnipVane's App Sandbox Documents container by default, or in any folder you choose via Change Folder… (persisted with macOS Security-Scoped Bookmarks). Adding or editing any .md file automatically updates SnipVane.")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+#else
                         Text("Each snippet is saved as an individual .md file in your selected folder (default: ~/Documents/SnipVane). Adding or editing any .md file in Finder or another editor automatically updates SnipVane.")
                             .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+#endif
                         Text("""
                         ---
                         trigger: ;meet
@@ -213,14 +220,25 @@ public struct HelpAndLegalView: View {
 
                 GroupBox("Keyboard Shortcuts & Troubleshooting") {
                     VStack(alignment: .leading, spacing: 6) {
+#if MAC_APP_STORE
+                        Text("• ⌘N — Focus New Snippet trigger field   • ⌘F — Search snippets   • ⌘? — Open Help & Legal")
+                            .font(.callout)
+                        Text("• App Sandbox Folder Access: Use Change Folder… to grant persistent read/write access to any folder on your Mac via macOS Security-Scoped Bookmarks.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+#else
                         Text("• ⌘N — Focus New Snippet trigger field   • ⌘F — Search snippets   • ⌘⇧P — Pause / Resume   • ⌘? — Open Help & Legal")
                             .font(.callout)
                         Text("• Password Protection: SnipVane automatically pauses and clears its volatile buffer whenever macOS Secure Input is active (password fields, Keychain, terminal sudo).")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text("• After Updating SnipVane: If system-wide expansion stops after replacing SnipVane.app, toggle SnipVane off and back on in System Settings → Privacy & Security → Accessibility.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+#endif
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)

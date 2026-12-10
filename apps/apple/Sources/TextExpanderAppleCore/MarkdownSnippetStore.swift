@@ -15,11 +15,21 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
     private var activeSecurityScopedURL: URL?
     private let deleteFile: @Sendable (URL) throws -> Void
 
+    public struct ResolvedInitialFolder: Sendable, Equatable {
+        public let url: URL
+        public let isSecurityScopedActive: Bool
+
+        public init(url: URL, isSecurityScopedActive: Bool) {
+            self.url = url
+            self.isSecurityScopedActive = isSecurityScopedActive
+        }
+    }
+
     public static func defaultDocumentsSnipVaneURL() -> URL {
         URL.documentsDirectory.appendingPathComponent(defaultFolderName, isDirectory: true)
     }
 
-    public static func resolvedInitialFolderURL(userDefaults: UserDefaults = .standard) -> URL {
+    public static func resolvedInitialFolder(userDefaults: UserDefaults = .standard) -> ResolvedInitialFolder {
 #if os(macOS)
         if let bookmarkData = userDefaults.data(forKey: folderBookmarkPreferenceKey) {
             var isStale = false
@@ -37,7 +47,7 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
                     ) {
                         userDefaults.set(refreshed, forKey: folderBookmarkPreferenceKey)
                     }
-                    return resolved
+                    return ResolvedInitialFolder(url: resolved, isSecurityScopedActive: true)
                 }
             }
         }
@@ -45,17 +55,26 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
         if let savedPath = userDefaults.string(forKey: folderPreferenceKey),
            !savedPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
-            return URL(fileURLWithPath: savedPath, isDirectory: true)
+            return ResolvedInitialFolder(
+                url: URL(fileURLWithPath: savedPath, isDirectory: true),
+                isSecurityScopedActive: false
+            )
         }
-        return defaultDocumentsSnipVaneURL()
+        return ResolvedInitialFolder(url: defaultDocumentsSnipVaneURL(), isSecurityScopedActive: false)
+    }
+
+    public static func resolvedInitialFolderURL(userDefaults: UserDefaults = .standard) -> URL {
+        resolvedInitialFolder(userDefaults: userDefaults).url
     }
 
     /// `deleteFile` decides what deleting one snippet does to its file.
     public init(
         folderURL: URL,
+        isSecurityScopedActive: Bool = false,
         deleteFile: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
     ) {
         self.currentFolderURL = folderURL
+        self.activeSecurityScopedURL = isSecurityScopedActive ? folderURL : nil
         self.deleteFile = deleteFile
     }
 
@@ -79,6 +98,10 @@ public final class MarkdownSnippetStore: @unchecked Sendable {
 
     public var folderURL: URL {
         lock.withLock { currentFolderURL }
+    }
+
+    internal var activeSecurityScopedFolderURL: URL? {
+        lock.withLock { activeSecurityScopedURL }
     }
 
     /// The folder files are read from and written to. A symbolic link to a folder cannot be listed, so it is
