@@ -17,7 +17,7 @@ Copy-paste-ready metadata for **App Store Connect (macOS)** aligned with the san
 
 ---
 
-## 2. Version Metadata (1.0.7)
+## 2. Version Metadata (1.0.8)
 
 ### Promotional Text (170 chars max)
 > Organize, search, and expand your Markdown text snippets offline with dynamic date, time, and clipboard macros—stored privately on your Mac.

@@ -5,6 +5,78 @@ import SwiftUI
 import TextExpanderAppleCore
 import TextExpanderAppleUI
 
+public enum AppAppearancePreference: String, CaseIterable, Equatable, Sendable {
+    case system
+    case light
+    case dark
+
+    public var preferredColorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    public var nsAppearanceName: NSAppearance.Name? {
+        switch self {
+        case .system: nil
+        case .light: .aqua
+        case .dark: .darkAqua
+        }
+    }
+}
+
+/// Manages SnipVane's persisted macOS Light/Dark mode preference using native macOS Aqua and Dark Aqua
+/// colour schemes (defaulting to macOS System appearance until toggled by the user).
+@MainActor
+public final class AppAppearanceController: ObservableObject {
+    public static let preferenceKey = "com.crispvane.snipvane.appearancePreference"
+
+    @Published public private(set) var preference: AppAppearancePreference
+    private let userDefaults: UserDefaults
+    private let applySystemAppearance: @MainActor (NSAppearance.Name?) -> Void
+
+    public init(
+        userDefaults: UserDefaults = .standard,
+        applySystemAppearance: @escaping @MainActor (NSAppearance.Name?) -> Void = { name in
+            NSApplication.shared.appearance = name.flatMap { NSAppearance(named: $0) }
+        }
+    ) {
+        self.userDefaults = userDefaults
+        self.applySystemAppearance = applySystemAppearance
+        if let raw = userDefaults.string(forKey: Self.preferenceKey),
+           let saved = AppAppearancePreference(rawValue: raw)
+        {
+            self.preference = saved
+        } else {
+            self.preference = .system
+        }
+    }
+
+    public func applyCurrentAppearance() {
+        applySystemAppearance(preference.nsAppearanceName)
+    }
+
+    public func setDarkModeEnabled(_ enabled: Bool) {
+        setPreference(enabled ? .dark : .light)
+    }
+
+    public func setPreference(_ newPreference: AppAppearancePreference) {
+        preference = newPreference
+        userDefaults.set(newPreference.rawValue, forKey: Self.preferenceKey)
+        applySystemAppearance(newPreference.nsAppearanceName)
+    }
+
+    public func isDarkModeActive(systemColorScheme: ColorScheme) -> Bool {
+        switch preference {
+        case .dark: true
+        case .light: false
+        case .system: systemColorScheme == .dark
+        }
+    }
+}
+
 @main
 struct SnipVaneMacApp: App {
     private static let mainWindowID = "main"
@@ -13,6 +85,7 @@ struct SnipVaneMacApp: App {
     @StateObject private var vaultModel: AppleVaultViewModel
     @StateObject private var expander: GlobalMacExpander
     @StateObject private var folderWatcher: MarkdownFolderWatcher
+    @StateObject private var appearance: AppAppearanceController
     @State private var isMainWindowOpen: Bool = false
     @State private var isHelpLegalPresented: Bool = false
     @State private var helpLegalTab: HelpLegalTab = .help
@@ -34,11 +107,14 @@ struct SnipVaneMacApp: App {
             appGroupStore: appGroupStore,
             markdownStore: mdStore
         )
+        let appearanceController = AppAppearanceController()
+        appearanceController.applyCurrentAppearance()
         _vaultModel = StateObject(wrappedValue: model)
         _expander = StateObject(wrappedValue: GlobalMacExpander(engine: model.engine))
         _folderWatcher = StateObject(wrappedValue: MarkdownFolderWatcher(store: mdStore) {
             model.reloadFromMarkdownFolder()
         })
+        _appearance = StateObject(wrappedValue: appearanceController)
     }
 
     var body: some Scene {
@@ -47,11 +123,16 @@ struct SnipVaneMacApp: App {
                 model: vaultModel,
                 expander: expander,
                 folderWatcher: folderWatcher,
+                appearance: appearance,
                 isHelpLegalPresented: $isHelpLegalPresented,
                 helpLegalTab: $helpLegalTab
             )
+            .preferredColorScheme(appearance.preference.preferredColorScheme)
             .frame(minWidth: 800, minHeight: 620)
-            .onAppear { isMainWindowOpen = true }
+            .onAppear {
+                isMainWindowOpen = true
+                appearance.applyCurrentAppearance()
+            }
             .onDisappear { isMainWindowOpen = false }
         }
         .defaultSize(width: 900, height: 680)
@@ -140,9 +221,11 @@ private enum MainFocusField: Hashable {
 }
 
 private struct SnipVaneMainView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var model: AppleVaultViewModel
     @ObservedObject var expander: GlobalMacExpander
     @ObservedObject var folderWatcher: MarkdownFolderWatcher
+    @ObservedObject var appearance: AppAppearanceController
     @Binding var isHelpLegalPresented: Bool
     @Binding var helpLegalTab: HelpLegalTab
     @FocusState private var focusedField: MainFocusField?
@@ -416,8 +499,29 @@ private struct SnipVaneMainView: View {
                         .padding(6)
                     }
 
-                    GroupBox("macOS System Integration & Privacy") {
+                    GroupBox("App Settings, System Integration & Privacy") {
                         VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Toggle("Dark Mode", isOn: Binding(
+                                    get: { appearance.isDarkModeActive(systemColorScheme: colorScheme) },
+                                    set: { appearance.setDarkModeEnabled($0) }
+                                ))
+                                .accessibilityLabel("Toggle Dark Mode using macOS light and dark colour schemes")
+                                Spacer()
+                                if appearance.preference != .system {
+                                    Button("Match System") {
+                                        appearance.setPreference(.system)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                } else {
+                                    Text("Matching macOS")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+
                             Toggle("Launch SnipVane at Login", isOn: Binding(
                                 get: { launchAtLoginEnabled },
                                 set: { updateLaunchAtLogin($0) }
@@ -475,6 +579,7 @@ private struct SnipVaneMainView: View {
                 selectedTab: $helpLegalTab,
                 onDismiss: { isHelpLegalPresented = false }
             )
+            .preferredColorScheme(appearance.preference.preferredColorScheme)
         }
         .alert("Delete All Local Snippets & Cache?", isPresented: $model.isDeleteConfirmPresented) {
             Button("Continue…", role: .destructive) {
@@ -533,6 +638,7 @@ private struct SnipVaneMainView: View {
             }
             .padding(20)
             .frame(width: 460)
+            .preferredColorScheme(appearance.preference.preferredColorScheme)
         }
     }
 
