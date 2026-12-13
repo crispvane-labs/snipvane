@@ -357,6 +357,7 @@ public enum HelpDocumentRenderer {
 /// User-facing Help, Macro Cheat Sheet, Privacy Notice, ACL-Compliant Disclaimers,
 /// Open-Source Licenses, Trademark Notice, and Zero-PII Diagnostics window.
 public struct HelpAndLegalView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var model: AppleVaultViewModel
     @ObservedObject var expander: GlobalMacExpander
     @Binding var selectedTab: HelpLegalTab
@@ -364,22 +365,31 @@ public struct HelpAndLegalView: View {
 
     @State private var copiedNotice: String = ""
 
+    private var palette: SnipVaneMonochromePalette {
+        SnipVaneMonochromePalette(colorScheme: colorScheme)
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Text("SnipVane — Help, Privacy & Legal")
                     .font(.title3.bold())
+                    .foregroundStyle(palette.ink)
                 Spacer()
                 Button("Done") {
                     onDismiss()
                 }
+                .buttonStyle(.borderedProminent)
+                .tint(palette.accentBlue)
                 .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
-            .background(.bar)
+            .background(palette.canvas)
 
-            Divider()
+            Rectangle()
+                .fill(palette.dividerColor)
+                .frame(height: 1)
 
             TabView(selection: $selectedTab) {
                 helpTab
@@ -401,6 +411,10 @@ public struct HelpAndLegalView: View {
             .padding(16)
         }
         .frame(width: 700, height: 610)
+        .background(palette.canvas)
+        .foregroundStyle(palette.ink)
+        .tint(palette.accentBlue)
+        .groupBoxStyle(SnipVaneMonochromeGroupBoxStyle(colorScheme: colorScheme))
     }
 
     public static let matchModeGuideItems: [MatchModeGuideItem] = [
@@ -494,7 +508,56 @@ public struct HelpAndLegalView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
+                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(palette.outline, lineWidth: 1)
+                )
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(6)
+                }
+
+                GroupBox("Master Search Operators & Commands (⌘F)") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("SnipVane Search supports full Boolean logic, exact phrases, prefix wildcards, word proximity, tag triage, scoped field filters, date filters, and snippet mode filters—evaluated strictly in memory and never logged to disk.")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Text("Syntax & precedence: Do not put a space after a minus sign or colon (for example, write -draft and tag:work). Evaluation order: ( ) first, then - / NOT, then AND (or space), then OR / |.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        ForEach(SnippetSearchOperatorCatalog.categoryOrder, id: \.self) { category in
+                            let items = SnippetSearchOperatorCatalog.operators.filter { $0.category == category }
+                            if !items.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(category)
+                                        .font(.callout.bold())
+                                        .foregroundStyle(.primary)
+                                        .padding(.top, 2)
+                                    ForEach(items) { item in
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.syntax)
+                                                .font(.callout.bold())
+                                                .foregroundStyle(.primary)
+                                            Text("\(item.behavior) Example: \(item.example)")
+                                                .font(.callout)
+                                                .foregroundStyle(.secondary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        .padding(6)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 6)
+                                                .stroke(palette.outline, lineWidth: 1)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)
@@ -537,7 +600,11 @@ public struct HelpAndLegalView: View {
                             .textSelection(.enabled)
                             .padding(8)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
+                            .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(palette.outline, lineWidth: 1)
+                )
                         Text("Valid boundary values in YAML frontmatter: wordBoundary (Space/punctuation after), delimiter (instant after Space/new line/Tab), or immediate (instant anywhere). Plain .md files without YAML frontmatter also work automatically: the filename becomes the trigger and the file body becomes the replacement.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
@@ -586,8 +653,12 @@ public struct HelpAndLegalView: View {
                     .font(.caption2.bold())
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(.quaternary, in: Capsule())
-                    .foregroundStyle(.secondary)
+                    .background(palette.surface, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(palette.outline, lineWidth: 1)
+                    )
+                    .foregroundStyle(palette.ink)
             }
             Text(item.plainSummary)
                 .font(.callout)
@@ -604,7 +675,11 @@ public struct HelpAndLegalView: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 6))
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(palette.outline, lineWidth: 1)
+        )
     }
 
     private func macroRow(_ token: String, _ desc: String) -> some View {
@@ -866,7 +941,11 @@ public struct HelpAndLegalView: View {
                 .foregroundStyle(.secondary)
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(palette.outline, lineWidth: 1)
+                )
                 .fixedSize(horizontal: false, vertical: true)
         case .divider:
             Divider()

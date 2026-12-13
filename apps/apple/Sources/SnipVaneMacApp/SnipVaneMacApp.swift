@@ -27,6 +27,60 @@ public enum AppAppearancePreference: String, CaseIterable, Equatable, Sendable {
     }
 }
 
+/// High-contrast monochrome Black/White palette for Light and Dark modes,
+/// preserving only Blue (primary actions/links) and Green (active protection status),
+/// with crisp outlines for readability across all cards, editors, badges, and sheets.
+public struct SnipVaneMonochromePalette: Sendable, Equatable {
+    public let isDark: Bool
+
+    public init(colorScheme: ColorScheme) {
+        self.isDark = (colorScheme == .dark)
+    }
+
+    public init(isDark: Bool) {
+        self.isDark = isDark
+    }
+
+    public var canvas: Color { isDark ? .black : .white }
+    public var surface: Color { isDark ? .black : .white }
+    public var ink: Color { isDark ? .white : .black }
+    public var secondaryInk: Color { isDark ? Color.white.opacity(0.78) : Color.black.opacity(0.75) }
+    public var outline: Color { isDark ? Color.white.opacity(0.38) : Color.black.opacity(0.35) }
+    public var strongOutline: Color { isDark ? Color.white.opacity(0.75) : Color.black.opacity(0.72) }
+    public var dividerColor: Color { isDark ? Color.white.opacity(0.28) : Color.black.opacity(0.25) }
+
+    public var accentBlue: Color { .blue }
+    public var statusGreen: Color { .green }
+
+    public var nsCanvasColor: NSColor { isDark ? .black : .white }
+    public var nsInkColor: NSColor { isDark ? .white : .black }
+}
+
+public struct SnipVaneMonochromeGroupBoxStyle: GroupBoxStyle {
+    let colorScheme: ColorScheme
+
+    public init(colorScheme: ColorScheme) {
+        self.colorScheme = colorScheme
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        let palette = SnipVaneMonochromePalette(colorScheme: colorScheme)
+        VStack(alignment: .leading, spacing: 8) {
+            configuration.label
+                .font(.headline)
+                .foregroundStyle(palette.ink)
+            configuration.content
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(palette.outline, lineWidth: 1)
+        )
+    }
+}
+
 /// Manages SnipVane's persisted macOS Light/Dark mode preference using native macOS Aqua and Dark Aqua
 /// colour schemes (defaulting to macOS System appearance until toggled by the user).
 @MainActor
@@ -73,6 +127,46 @@ public final class AppAppearanceController: ObservableObject {
         case .dark: true
         case .light: false
         case .system: systemColorScheme == .dark
+        }
+    }
+
+    public func toggleLightDarkMode(effectiveDark: Bool? = nil) {
+        let currentlyDark: Bool
+        switch preference {
+        case .dark:
+            currentlyDark = true
+        case .light:
+            currentlyDark = false
+        case .system:
+            if let effectiveDark {
+                currentlyDark = effectiveDark
+            } else {
+                currentlyDark = NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            }
+        }
+        setDarkModeEnabled(!currentlyDark)
+    }
+}
+
+/// Keeps the mandatory macOS Application menu (index 0) first and sorts every remaining
+/// top-level menu on the same menu bar row as `Help` alphabetically.
+@MainActor
+public enum MenuBarSorter {
+    public static func sortTopLevelMenusAlphabetically(in mainMenu: NSMenu? = NSApplication.shared.mainMenu) {
+        guard let mainMenu, mainMenu.items.count > 2 else { return }
+        let trailingItems = Array(mainMenu.items.dropFirst())
+        let sortedItems = trailingItems.sorted { lhs, rhs in
+            let leftTitle = lhs.submenu?.title.isEmpty == false ? (lhs.submenu?.title ?? lhs.title) : lhs.title
+            let rightTitle = rhs.submenu?.title.isEmpty == false ? (rhs.submenu?.title ?? rhs.title) : rhs.title
+            return leftTitle.localizedCaseInsensitiveCompare(rightTitle) == .orderedAscending
+        }
+        let alreadySorted = zip(trailingItems, sortedItems).allSatisfy { $0 === $1 }
+        guard !alreadySorted else { return }
+        for item in trailingItems {
+            mainMenu.removeItem(item)
+        }
+        for item in sortedItems {
+            mainMenu.addItem(item)
         }
     }
 }
@@ -132,6 +226,14 @@ struct SnipVaneMacApp: App {
             .onAppear {
                 isMainWindowOpen = true
                 appearance.applyCurrentAppearance()
+                DispatchQueue.main.async {
+                    MenuBarSorter.sortTopLevelMenusAlphabetically()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                DispatchQueue.main.async {
+                    MenuBarSorter.sortTopLevelMenusAlphabetically()
+                }
             }
             .onDisappear { isMainWindowOpen = false }
         }
@@ -140,10 +242,37 @@ struct SnipVaneMacApp: App {
             CommandGroup(replacing: .appInfo) {
                 Button("About SnipVane") { showHelp(.about) }
             }
+            CommandGroup(replacing: .appSettings) {}
             // One window is enough: a second would show the same snippets and open every sheet and alert twice.
             CommandGroup(replacing: .newItem) {
                 Button("Show SnipVane Window") { showMainWindow() }
                     .keyboardShortcut("n", modifiers: .command)
+            }
+            CommandMenu("Settings") {
+                Button("Switch Light/Dark modes") {
+                    appearance.toggleLightDarkMode()
+                }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button {
+                    appearance.setPreference(.light)
+                } label: {
+                    Text(appearance.preference == .light ? "✓ Light Mode" : "Light Mode")
+                }
+
+                Button {
+                    appearance.setPreference(.dark)
+                } label: {
+                    Text(appearance.preference == .dark ? "✓ Dark Mode" : "Dark Mode")
+                }
+
+                Button {
+                    appearance.setPreference(.system)
+                } label: {
+                    Text(appearance.preference == .system ? "✓ Match macOS System" : "Match macOS System")
+                }
             }
             CommandGroup(replacing: .help) {
                 Button("SnipVane Help & Macros") { showHelp(.help) }
@@ -230,18 +359,201 @@ private struct SnipVaneMainView: View {
     @Binding var helpLegalTab: HelpLegalTab
     @FocusState private var focusedField: MainFocusField?
     @State private var searchQuery: String = ""
+    @State private var isSearchOperatorsPopoverPresented: Bool = false
     @State private var testPadText: String = ""
     @State private var testEngine = CompactKeyboardEngine()
     @State private var isSecondDeleteConfirmPresented: Bool = false
     @State private var deleteConfirmationInput: String = ""
     @State private var launchAtLoginEnabled: Bool = (SMAppService.mainApp.status == .enabled)
 
+    private var parsedSearchQuery: ParsedSnippetSearchQuery {
+        SnippetSearchEngine.parse(searchQuery)
+    }
+
     private var filteredEntries: [CompactIndexEntry] {
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return model.entries }
-        return model.entries.filter {
-            $0.trigger.lowercased().contains(q) || $0.replacement.lowercased().contains(q)
+        let parsed = parsedSearchQuery
+        guard !parsed.isEmpty else { return model.entries }
+        let basePath = model.snippetsFolderPath.hasSuffix("/") ? model.snippetsFolderPath : model.snippetsFolderPath + "/"
+        let dateFormatter = Self.isoDateFormatter
+        return model.entries.filter { entry in
+            var relPath = ""
+            var updatedISO = ""
+            if let fileURL = model.markdownFileURL(for: entry.id) {
+                let fullPath = fileURL.path
+                if !model.snippetsFolderPath.isEmpty && fullPath.hasPrefix(basePath) {
+                    relPath = String(fullPath.dropFirst(basePath.count))
+                } else {
+                    relPath = fileURL.lastPathComponent
+                }
+                if let modified = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
+                    updatedISO = dateFormatter.string(from: modified)
+                }
+            }
+            let doc = SnippetSearchDocument(
+                entry: entry,
+                relativePath: relPath,
+                updatedDateISO: updatedISO
+            )
+            return parsed.matches(doc)
         }
+    }
+
+    private static let isoDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    private func insertSearchOperatorTemplate(_ template: String) {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            searchQuery = template
+        } else if searchQuery.hasSuffix(" ") {
+            searchQuery += template
+        } else {
+            searchQuery += " " + template
+        }
+        focusedField = .search
+        isSearchOperatorsPopoverPresented = false
+    }
+
+    private var palette: SnipVaneMonochromePalette {
+        SnipVaneMonochromePalette(colorScheme: colorScheme)
+    }
+
+    private var searchBarSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                TextField("Search snippets… (AND, OR, -, \"phrase\", tag:, match: — ⌘F)", text: $searchQuery)
+                    .textFieldStyle(.plain)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(palette.canvas, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(palette.outline, lineWidth: 1)
+                    )
+                    .focused($focusedField, equals: .search)
+                    .onExitCommand {
+                        if !searchQuery.isEmpty {
+                            searchQuery = ""
+                        }
+                    }
+                if !searchQuery.isEmpty {
+                    Text("\(filteredEntries.count)/\(model.entries.count)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(palette.secondaryInk)
+                    Button {
+                        searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(palette.ink)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Clear search (Esc)")
+                    .accessibilityLabel("Clear search query")
+                }
+                Button {
+                    isSearchOperatorsPopoverPresented.toggle()
+                } label: {
+                    Image(systemName: "questionmark.circle")
+                        .foregroundStyle(palette.ink)
+                }
+                .buttonStyle(.borderless)
+                .help("Master Search Operators & Commands Reference")
+                .accessibilityLabel("Show master search operators")
+                .popover(isPresented: $isSearchOperatorsPopoverPresented, arrowEdge: .bottom) {
+                    searchOperatorsPopover
+                }
+            }
+            if let firstNotice = parsedSearchQuery.unsupportedNotices.first {
+                Text(firstNotice)
+                    .font(.caption2)
+                    .foregroundStyle(palette.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(palette.strongOutline, lineWidth: 1)
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var searchOperatorsPopover: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Master Search Operators")
+                    .font(.headline)
+                    .foregroundStyle(palette.ink)
+                Spacer()
+                Button("Full Guide") {
+                    isSearchOperatorsPopoverPresented = false
+                    helpLegalTab = .help
+                    isHelpLegalPresented = true
+                }
+                .buttonStyle(.link)
+                .tint(palette.accentBlue)
+                .font(.caption)
+            }
+            Text("Click any operator to insert it into Search. Precedence: ( ) → - / NOT → AND → OR / |")
+                .font(.caption)
+                .foregroundStyle(palette.secondaryInk)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(SnippetSearchOperatorCatalog.categoryOrder, id: \.self) { category in
+                        searchOperatorCategorySection(category)
+                    }
+                }
+            }
+            .frame(width: 400, height: 340)
+        }
+        .padding(12)
+        .background(palette.canvas)
+        .foregroundStyle(palette.ink)
+        .preferredColorScheme(appearance.preference.preferredColorScheme)
+    }
+
+    @ViewBuilder
+    private func searchOperatorCategorySection(_ category: String) -> some View {
+        let items = SnippetSearchOperatorCatalog.operators.filter { $0.category == category }
+        if !items.isEmpty {
+            Text(category)
+                .font(.caption.bold())
+                .foregroundStyle(palette.ink)
+            ForEach(items) { item in
+                searchOperatorRowButton(item)
+            }
+        }
+    }
+
+    private func searchOperatorRowButton(_ item: SnippetSearchOperatorHelpEntry) -> some View {
+        Button {
+            insertSearchOperatorTemplate(item.insertTemplate)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.syntax)
+                    .font(.system(.caption, design: .monospaced).bold())
+                    .foregroundStyle(palette.ink)
+                Text("\(item.behavior) Example: \(item.example)")
+                    .font(.caption2)
+                    .foregroundStyle(palette.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(6)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(palette.outline, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     var body: some View {
@@ -251,18 +563,19 @@ private struct SnipVaneMainView: View {
 #if MAC_APP_STORE
                 Image(systemName: "checkmark.shield.fill")
                     .font(.title2)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(palette.statusGreen)
 #else
                 Image(systemName: expander.isTapRunning && !expander.isPaused ? "checkmark.shield.fill" : "shield.lefthalf.filled")
                     .font(.title2)
-                    .foregroundStyle(expander.isTapRunning && !expander.isPaused ? .green : .orange)
+                    .foregroundStyle(expander.isTapRunning && !expander.isPaused ? palette.statusGreen : palette.ink)
 #endif
                 VStack(alignment: .leading, spacing: 2) {
                     Text("SnipVane")
                         .font(.title3.bold())
+                        .foregroundStyle(palette.ink)
                     Text(statusSubtitle)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.secondaryInk)
                 }
                 Spacer()
 #if !MAC_APP_STORE
@@ -271,6 +584,7 @@ private struct SnipVaneMainView: View {
                         expander.openAccessibilitySettings()
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(palette.accentBlue)
                 }
                 Button(expander.isPaused ? "Resume" : "Pause") {
                     expander.setPaused(!expander.isPaused)
@@ -293,9 +607,11 @@ private struct SnipVaneMainView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .background(.bar)
+            .background(palette.canvas)
 
-            Divider()
+            Rectangle()
+                .fill(palette.dividerColor)
+                .frame(height: 1)
 
             HSplitView {
                 // Left Pane: Snippet Creator + List
@@ -303,21 +619,32 @@ private struct SnipVaneMainView: View {
                     GroupBox(model.editingEntryID == nil ? "New Snippet" : "Edit Snippet") {
                         VStack(alignment: .leading, spacing: 8) {
                             TextField("Trigger (e.g. ;sig, ;date, ;meet)", text: $model.triggerDraft)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.plain)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(palette.canvas, in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(palette.outline, lineWidth: 1)
+                                )
                                 .focused($focusedField, equals: .trigger)
                             ZStack(alignment: .topLeading) {
                                 TextEditor(text: $model.replacementDraft)
                                     .font(.system(.body, design: .monospaced))
+                                    .scrollContentBackground(.hidden)
+                                    .foregroundStyle(palette.ink)
+                                    .background(palette.canvas)
                                     .frame(minHeight: 72, maxHeight: 112)
                                     .padding(4)
+                                    .background(palette.canvas, in: RoundedRectangle(cornerRadius: 6))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 6)
-                                            .stroke(.separator, lineWidth: 1)
+                                            .stroke(palette.outline, lineWidth: 1)
                                     )
                                 if model.replacementDraft.isEmpty {
                                     Text("Replacement phrase (multi-line supported; {{date}}, {{time}}, {{clipboard}}, $|)")
                                         .font(.caption)
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(palette.secondaryInk)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 9)
                                         .allowsHitTesting(false)
@@ -358,6 +685,7 @@ private struct SnipVaneMainView: View {
                                     testEngine.loadEntries(model.entries)
                                 }
                                 .buttonStyle(.borderedProminent)
+                                .tint(palette.accentBlue)
                                 if model.editingEntryID != nil {
                                     Button("Cancel Edit") {
                                         model.cancelEditing()
@@ -367,15 +695,13 @@ private struct SnipVaneMainView: View {
                                 Spacer()
                                 Text("\(model.entries.count) active")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(palette.secondaryInk)
                             }
                         }
-                        .padding(6)
+                        .padding(4)
                     }
 
-                    TextField("Search snippets… (⌘F)", text: $searchQuery)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($focusedField, equals: .search)
+                    searchBarSection
 
                     List {
                         ForEach(filteredEntries) { entry in
@@ -384,16 +710,21 @@ private struct SnipVaneMainView: View {
                                     HStack(spacing: 6) {
                                         Text(entry.trigger)
                                             .font(.system(.headline, design: .monospaced))
+                                            .foregroundStyle(palette.ink)
                                         Text(boundaryBadgeText(entry.boundary))
                                             .font(.caption2)
-                                            .padding(.horizontal, 5)
+                                            .padding(.horizontal, 6)
                                             .padding(.vertical, 1)
-                                            .background(.quaternary, in: Capsule())
-                                            .foregroundStyle(.secondary)
+                                            .background(palette.surface, in: Capsule())
+                                            .overlay(
+                                                Capsule()
+                                                    .stroke(palette.outline, lineWidth: 1)
+                                            )
+                                            .foregroundStyle(palette.ink)
                                     }
                                     Text(entry.replacement)
                                         .font(.system(.caption, design: .monospaced))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(palette.secondaryInk)
                                         .lineLimit(2)
                                 }
                                 Spacer()
@@ -406,6 +737,7 @@ private struct SnipVaneMainView: View {
                                     focusedField = .trigger
                                 } label: {
                                     Image(systemName: "pencil")
+                                        .foregroundStyle(palette.ink)
                                 }
                                 .buttonStyle(.borderless)
                                 .help("Edit snippet")
@@ -416,47 +748,57 @@ private struct SnipVaneMainView: View {
                                     }
                                 } label: {
                                     Image(systemName: "doc.text")
+                                        .foregroundStyle(palette.ink)
                                 }
                                 .buttonStyle(.borderless)
                                 .help("Open .md file in default editor")
                                 .accessibilityLabel("Open Markdown file for \(entry.trigger)")
-                                Button(role: .destructive) {
+                                Button {
                                     model.deleteEntry(id: entry.id)
                                     testEngine.loadEntries(model.entries)
                                 } label: {
                                     Image(systemName: "trash")
+                                        .foregroundStyle(palette.ink)
                                 }
                                 .buttonStyle(.borderless)
                                 .help("Move snippet to Trash")
                                 .accessibilityLabel("Delete snippet \(entry.trigger)")
                             }
-                            .padding(.vertical, 2)
+                            .padding(.vertical, 3)
+                            .listRowBackground(palette.canvas)
                         }
                     }
-                    .listStyle(.inset(alternatesRowBackgrounds: true))
+                    .scrollContentBackground(.hidden)
+                    .background(palette.canvas, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(palette.outline, lineWidth: 1)
+                    )
+                    .listStyle(.inset(alternatesRowBackgrounds: false))
                 }
                 .padding(14)
                 .frame(minWidth: 380)
+                .background(palette.canvas)
 
                 // Right Pane: Interactive Test Pad + System Export + Privacy
                 VStack(alignment: .leading, spacing: 14) {
                     GroupBox("Live Test Pad (Supports Word Boundary, Immediate, Delimiter & Backspace Undo)") {
                         VStack(alignment: .leading, spacing: 8) {
-                            LiveTestPadTextView(text: $testPadText, engine: testEngine)
+                            LiveTestPadTextView(text: $testPadText, engine: testEngine, colorScheme: colorScheme)
                                 .frame(minHeight: 140)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 6)
-                                        .stroke(.separator, lineWidth: 1)
+                                        .stroke(palette.outline, lineWidth: 1)
                                 )
                             HStack {
 #if MAC_APP_STORE
                                 Text("Works completely offline inside App Sandbox with live macro expansion.")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(palette.secondaryInk)
 #else
                                 Text("Works immediately offline even before granting Accessibility.")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(palette.secondaryInk)
 #endif
                                 Spacer()
                                 Button("Clear") {
@@ -466,13 +808,14 @@ private struct SnipVaneMainView: View {
                                 .buttonStyle(.bordered)
                             }
                         }
-                        .padding(6)
+                        .padding(4)
                     }
 
                     GroupBox("Snippets Folder (Markdown Files)") {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(model.snippetsFolderPath)
                                 .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(palette.ink)
                                 .textSelection(.enabled)
                                 .lineLimit(2)
                             HStack(spacing: 8) {
@@ -480,6 +823,7 @@ private struct SnipVaneMainView: View {
                                     chooseSnippetsFolder()
                                 }
                                 .buttonStyle(.borderedProminent)
+                                .tint(palette.accentBlue)
                                 Button("Reveal in Finder") {
                                     if let url = model.markdownStore?.folderURL {
                                         if FileManager.default.fileExists(atPath: url.path) {
@@ -494,9 +838,9 @@ private struct SnipVaneMainView: View {
                             }
                             Text("Each snippet is saved as an individual .md file. Adding or editing any .md file in this folder automatically updates SnipVane.")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(palette.secondaryInk)
                         }
-                        .padding(6)
+                        .padding(4)
                     }
 
                     GroupBox("App Settings, System Integration & Privacy") {
@@ -514,11 +858,11 @@ private struct SnipVaneMainView: View {
                                     }
                                     .buttonStyle(.borderless)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(palette.accentBlue)
                                 } else {
                                     Text("Matching macOS")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(palette.secondaryInk)
                                 }
                             }
 
@@ -527,34 +871,53 @@ private struct SnipVaneMainView: View {
                                 set: { updateLaunchAtLogin($0) }
                             ))
 
-                            Divider()
+                            Rectangle()
+                                .fill(palette.dividerColor)
+                                .frame(height: 1)
 
                             Text(model.statusMessage)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(palette.secondaryInk)
 
                             if !expander.lastExpansionNotice.isEmpty {
                                 Text(expander.lastExpansionNotice)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(palette.secondaryInk)
                             }
 
                             HStack {
                                 Spacer()
-                                Button("Delete All Local Snippets & Cache", role: .destructive) {
+                                Button {
                                     model.isDeleteConfirmPresented = true
+                                } label: {
+                                    Text("Delete All Local Snippets & Cache")
+                                        .font(.callout.bold())
+                                        .foregroundStyle(palette.ink)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 6)
+                                                .stroke(palette.strongOutline, lineWidth: 1.25)
+                                        )
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
-                        .padding(6)
+                        .padding(4)
                     }
 
                     Spacer()
                 }
                 .padding(14)
                 .frame(minWidth: 320)
+                .background(palette.canvas)
             }
         }
+        .background(palette.canvas)
+        .foregroundStyle(palette.ink)
+        .tint(palette.accentBlue)
+        .groupBoxStyle(SnipVaneMonochromeGroupBoxStyle(colorScheme: colorScheme))
         .onAppear {
             testEngine.loadEntries(model.entries)
             expander.refreshSystemStatus()
@@ -595,49 +958,79 @@ private struct SnipVaneMainView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.title2)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(palette.ink)
                     Text("Final Confirmation Required")
                         .font(.headline)
+                        .foregroundStyle(palette.ink)
                 }
 
                 Text("Type \"Delete\" (case sensitive) below to permanently execute Delete All Local Snippets & Cache. All .md files in your selected SnipVane folder and local cache will be erased and cannot be undone.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Text(model.snippetsFolderPath)
                     .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(palette.ink)
                     .textSelection(.enabled)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(palette.outline, lineWidth: 1)
+                    )
 
                 TextField("Type Delete (case sensitive)", text: $deleteConfirmationInput)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(palette.canvas, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(palette.outline, lineWidth: 1)
+                    )
 
                 HStack {
                     Button("Cancel") {
                         deleteConfirmationInput = ""
                         isSecondDeleteConfirmPresented = false
                     }
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
 
                     Spacer()
 
-                    Button("Delete All Local Snippets & Cache", role: .destructive) {
+                    Button {
                         guard deleteConfirmationInput == "Delete" else { return }
                         model.deleteAccountAndSyncedData()
                         testEngine.loadEntries([])
                         deleteConfirmationInput = ""
                         isSecondDeleteConfirmPresented = false
+                    } label: {
+                        Text("Delete All Local Snippets & Cache")
+                            .font(.callout.bold())
+                            .foregroundStyle(deleteConfirmationInput == "Delete" ? palette.canvas : palette.secondaryInk)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(
+                                deleteConfirmationInput == "Delete" ? palette.ink : palette.surface,
+                                in: RoundedRectangle(cornerRadius: 6)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(palette.strongOutline, lineWidth: 1.25)
+                            )
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
+                    .buttonStyle(.plain)
                     .disabled(deleteConfirmationInput != "Delete")
                 }
             }
             .padding(20)
             .frame(width: 460)
+            .background(palette.canvas)
+            .foregroundStyle(palette.ink)
+            .tint(palette.accentBlue)
             .preferredColorScheme(appearance.preference.preferredColorScheme)
         }
     }
@@ -711,18 +1104,20 @@ private struct SnipVaneMainView: View {
 private struct LiveTestPadTextView: NSViewRepresentable {
     @Binding var text: String
     let engine: CompactKeyboardEngine
+    let colorScheme: ColorScheme
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
+        let palette = SnipVaneMonochromePalette(colorScheme: colorScheme)
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = .textBackgroundColor
+        scrollView.backgroundColor = palette.nsCanvasColor
 
         let textView = TestPadNSTextView()
         textView.engine = engine
@@ -734,8 +1129,9 @@ private struct LiveTestPadTextView: NSViewRepresentable {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.allowsUndo = true
         textView.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        textView.textColor = .labelColor
-        textView.backgroundColor = .textBackgroundColor
+        textView.textColor = palette.nsInkColor
+        textView.insertionPointColor = palette.nsInkColor
+        textView.backgroundColor = palette.nsCanvasColor
         textView.textContainerInset = NSSize(width: 6, height: 6)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
@@ -749,8 +1145,13 @@ private struct LiveTestPadTextView: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        let palette = SnipVaneMonochromePalette(colorScheme: colorScheme)
+        scrollView.backgroundColor = palette.nsCanvasColor
         guard let textView = scrollView.documentView as? TestPadNSTextView else { return }
         textView.engine = engine
+        textView.textColor = palette.nsInkColor
+        textView.insertionPointColor = palette.nsInkColor
+        textView.backgroundColor = palette.nsCanvasColor
         if textView.string != text {
             textView.string = text
         }

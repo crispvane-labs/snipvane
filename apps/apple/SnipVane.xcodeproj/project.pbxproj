@@ -10,6 +10,7 @@
 		AA0000000000000000000015 /* CompactKeyboardEngine.swift */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000003 /* CompactKeyboardEngine.swift */; };
 		AA0000000000000000000016 /* KeychainAndAppGroup.swift */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000004 /* KeychainAndAppGroup.swift */; };
 		AA0000000000000000000017 /* MarkdownSnippetStore.swift */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000005 /* MarkdownSnippetStore.swift */; };
+		AA00000000000000000000D2 /* SnippetSearchEngine.swift */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000D1 /* SnippetSearchEngine.swift */; };
 		AA0000000000000000000018 /* KeyboardExtensionController.swift */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000006 /* KeyboardExtensionController.swift */; };
 		AA0000000000000000000019 /* TextExpanderVaultView.swift */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000007 /* TextExpanderVaultView.swift */; };
 		AA000000000000000000001A /* GlobalMacExpander.swift */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000008 /* GlobalMacExpander.swift */; };
@@ -55,6 +56,7 @@
 		AA0000000000000000000003 /* CompactKeyboardEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CompactKeyboardEngine.swift"; path = "Sources/TextExpanderAppleCore/CompactKeyboardEngine.swift"; sourceTree = "<group>"; };
 		AA0000000000000000000004 /* KeychainAndAppGroup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KeychainAndAppGroup.swift"; path = "Sources/TextExpanderAppleCore/KeychainAndAppGroup.swift"; sourceTree = "<group>"; };
 		AA0000000000000000000005 /* MarkdownSnippetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MarkdownSnippetStore.swift"; path = "Sources/TextExpanderAppleCore/MarkdownSnippetStore.swift"; sourceTree = "<group>"; };
+		AA00000000000000000000D1 /* SnippetSearchEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SnippetSearchEngine.swift"; path = "Sources/TextExpanderAppleCore/SnippetSearchEngine.swift"; sourceTree = "<group>"; };
 		AA0000000000000000000006 /* KeyboardExtensionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KeyboardExtensionController.swift"; path = "Sources/TextExpanderAppleUI/KeyboardExtensionController.swift"; sourceTree = "<group>"; };
 		AA0000000000000000000007 /* TextExpanderVaultView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TextExpanderVaultView.swift"; path = "Sources/TextExpanderAppleUI/TextExpanderVaultView.swift"; sourceTree = "<group>"; };
 		AA0000000000000000000008 /* GlobalMacExpander.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GlobalMacExpander.swift"; path = "Sources/SnipVaneMacApp/GlobalMacExpander.swift"; sourceTree = "<group>"; };
@@ -79,7 +81,7 @@
 		AA0000000000000000000027 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (AA0000000000000000000021, AA0000000000000000000022, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 /* Begin PBXGroup section */
-		AA0000000000000000000040 = {isa = PBXGroup; children = (AA0000000000000000000001, AA0000000000000000000002, AA0000000000000000000003, AA0000000000000000000004, AA0000000000000000000005, AA000000000000000000000D, ); name = "TextExpanderAppleCore"; sourceTree = "<group>"; };
+		AA0000000000000000000040 = {isa = PBXGroup; children = (AA0000000000000000000001, AA0000000000000000000002, AA0000000000000000000003, AA0000000000000000000004, AA0000000000000000000005, AA00000000000000000000D1, AA000000000000000000000D, ); name = "TextExpanderAppleCore"; sourceTree = "<group>"; };
 		AA0000000000000000000041 = {isa = PBXGroup; children = (AA0000000000000000000006, AA0000000000000000000007, ); name = "TextExpanderAppleUI"; sourceTree = "<group>"; };
 		AA0000000000000000000042 = {isa = PBXGroup; children = (AA0000000000000000000008, AA0000000000000000000009, AA000000000000000000000A, AA000000000000000000000B, AA000000000000000000000C, AA000000000000000000000E, AA000000000000000000000F, ); name = "SnipVaneMacApp"; sourceTree = "<group>"; };
 		AA000000000000000000003F = {isa = PBXGroup; children = (AA0000000000000000000010, AA0000000000000000000011, AA0000000000000000000012, ); name = "Products"; sourceTree = "<group>"; };
@@ -140,7 +142,7 @@
 		AA0000000000000000000028 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (AA000000000000000000001E, AA000000000000000000001F, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 /* Begin PBXSourcesBuildPhase section */
-		AA0000000000000000000023 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AA0000000000000000000013, AA0000000000000000000014, AA0000000000000000000015, AA0000000000000000000016, AA0000000000000000000017, ); runOnlyForDeploymentPostprocessing = 0; };
+		AA0000000000000000000023 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AA0000000000000000000013, AA0000000000000000000014, AA0000000000000000000015, AA0000000000000000000016, AA0000000000000000000017, AA00000000000000000000D2, ); runOnlyForDeploymentPostprocessing = 0; };
 		AA0000000000000000000024 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AA0000000000000000000018, AA0000000000000000000019, ); runOnlyForDeploymentPostprocessing = 0; };
 		AA0000000000000000000026 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AA000000000000000000001A, AA000000000000000000001B, AA000000000000000000001C, AA000000000000000000001D, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
@@ -218,12 +220,12 @@
 				CODE_SIGN_ENTITLEMENTS = "SnipVane-AppStore.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_LANGUAGE = en;
 				ENABLE_APP_SANDBOX = YES;
 				INFOPLIST_FILE = "SnipVane-Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
-				MARKETING_VERSION = 1.0.8;
+				MARKETING_VERSION = 1.0.9;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.crispvane.snipvane";
 				PRODUCT_NAME = "SnipVane";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) MAC_APP_STORE";
@@ -237,12 +239,12 @@
 				CODE_SIGN_ENTITLEMENTS = "SnipVane-AppStore.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_LANGUAGE = en;
 				ENABLE_APP_SANDBOX = YES;
 				INFOPLIST_FILE = "SnipVane-Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
-				MARKETING_VERSION = 1.0.8;
+				MARKETING_VERSION = 1.0.9;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.crispvane.snipvane";
 				PRODUCT_NAME = "SnipVane";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) MAC_APP_STORE";

@@ -394,10 +394,10 @@ public struct SpatialSnippetPickerView: View {
     }
 
     private var filteredEntries: [CompactIndexEntry] {
-        let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return model.entries }
-        return model.entries.filter {
-            $0.trigger.lowercased().contains(q) || $0.replacement.lowercased().contains(q)
+        let parsed = SnippetSearchEngine.parse(filterText)
+        guard !parsed.isEmpty else { return model.entries }
+        return model.entries.filter { entry in
+            parsed.matches(SnippetSearchDocument(entry: entry))
         }
     }
 }

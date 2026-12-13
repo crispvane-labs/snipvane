@@ -67,5 +67,67 @@ final class AppAppearanceTests: XCTestCase {
         XCTAssertNil(controller.preference.preferredColorScheme)
         XCTAssertNil(applied.last ?? .aqua)
     }
+
+    func testMonochromePaletteUsesPureBlackAndWhiteKeepingOnlyBlueAndGreen() {
+        let light = SnipVaneMonochromePalette(colorScheme: .light)
+        XCTAssertFalse(light.isDark)
+        XCTAssertEqual(light.canvas, .white)
+        XCTAssertEqual(light.surface, .white)
+        XCTAssertEqual(light.ink, .black)
+        XCTAssertEqual(light.nsCanvasColor, .white)
+        XCTAssertEqual(light.nsInkColor, .black)
+        XCTAssertEqual(light.accentBlue, .blue)
+        XCTAssertEqual(light.statusGreen, .green)
+
+        let dark = SnipVaneMonochromePalette(colorScheme: .dark)
+        XCTAssertTrue(dark.isDark)
+        XCTAssertEqual(dark.canvas, .black)
+        XCTAssertEqual(dark.surface, .black)
+        XCTAssertEqual(dark.ink, .white)
+        XCTAssertEqual(dark.nsCanvasColor, .black)
+        XCTAssertEqual(dark.nsInkColor, .white)
+        XCTAssertEqual(dark.accentBlue, .blue)
+        XCTAssertEqual(dark.statusGreen, .green)
+    }
+
+    func testToggleLightDarkModeSwitchesFromSystemLightAndDark() {
+        var applied: [NSAppearance.Name?] = []
+        let controller = AppAppearanceController(userDefaults: defaults) { applied.append($0) }
+
+        // From system (effectively light) -> switches to Dark
+        controller.toggleLightDarkMode(effectiveDark: false)
+        XCTAssertEqual(controller.preference, .dark)
+        XCTAssertEqual(applied.last ?? nil, .darkAqua)
+
+        // From explicit Dark -> switches to Light
+        controller.toggleLightDarkMode(effectiveDark: true)
+        XCTAssertEqual(controller.preference, .light)
+        XCTAssertEqual(applied.last ?? nil, .aqua)
+
+        // From explicit Light -> switches back to Dark
+        controller.toggleLightDarkMode(effectiveDark: false)
+        XCTAssertEqual(controller.preference, .dark)
+        XCTAssertEqual(applied.last ?? nil, .darkAqua)
+
+        // Reset to system (effectively dark) -> switches to Light
+        controller.setPreference(.system)
+        controller.toggleLightDarkMode(effectiveDark: true)
+        XCTAssertEqual(controller.preference, .light)
+        XCTAssertEqual(applied.last ?? nil, .aqua)
+    }
+
+    func testTopLevelMenuBarSortsMenusAfterAppMenuAlphabetically() {
+        let mainMenu = NSMenu(title: "MainMenu")
+        for title in ["SnipVane", "File", "Edit", "View", "Window", "Settings", "Help"] {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = NSMenu(title: title)
+            mainMenu.addItem(item)
+        }
+
+        MenuBarSorter.sortTopLevelMenusAlphabetically(in: mainMenu)
+
+        let resultingTitles = mainMenu.items.map { $0.submenu?.title ?? $0.title }
+        XCTAssertEqual(resultingTitles, ["SnipVane", "Edit", "File", "Help", "Settings", "View", "Window"])
+    }
 }
 #endif
