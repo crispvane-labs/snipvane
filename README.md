@@ -87,3 +87,4 @@ Dual-licensed under either of [LICENSE-MIT](LICENSE-MIT) or [LICENSE-APACHE](LIC
 ## Official Website & Legal Documentation
 
 - **Official Website:** [https://www.crispvanelabs.com/](https://www.crispvanelabs.com/)
+- **Privacy Policy:** [https://www.crispvanelabs.com/snipvane-privacy](https://www.crispvanelabs.com/snipvane-privacy)

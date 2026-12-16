@@ -62,3 +62,4 @@ All platforms launch directly into offline local mode without requiring an accou
 ## Official Website & Legal Documentation
 
 - **Official Website:** [https://www.crispvanelabs.com/](https://www.crispvanelabs.com/)
+- **Privacy Policy:** [https://www.crispvanelabs.com/snipvane-privacy](https://www.crispvanelabs.com/snipvane-privacy)
