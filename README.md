@@ -83,3 +83,7 @@ Configure environment-specific identifiers strictly outside tracked repository s
 ## License & Legal Compliance
 
 Dual-licensed under either of [LICENSE-MIT](LICENSE-MIT) or [LICENSE-APACHE](LICENSE-APACHE) at your option (see [LICENSE](LICENSE), [TRADEMARK_NOTICE.md](TRADEMARK_NOTICE.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [PRIVACY.md](PRIVACY.md), and [SECURITY.md](SECURITY.md)). Warranty and liability disclaimers apply only to the maximum extent permitted by applicable law and never exclude, restrict, or modify any non-excludable statutory consumer guarantee, right, or remedy under the **Australian Consumer Law** (Schedule 2 to the *Competition and Consumer Act 2010 (Cth)*) or equivalent mandatory international consumer protection statutes. All third-party product names and trademarks (including Alphabet Inc. and Google LLC products) belong to their respective owners; see [STORE_RELEASE_KITS.md](docs/STORE_RELEASE_KITS.md) and [COMPLIANCE_CHECKLIST.md](compliance/COMPLIANCE_CHECKLIST.md).
+
+## Official Website & Legal Documentation
+
+- **Official Website:** [https://www.crispvanelabs.com/](https://www.crispvanelabs.com/)

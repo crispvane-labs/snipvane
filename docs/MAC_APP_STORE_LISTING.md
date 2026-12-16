@@ -86,3 +86,7 @@ How to test core functionality:
 Sandbox note:
 This Mac App Store build is compiled with -DMAC_APP_STORE and runs strictly within App Sandbox without Accessibility or global CGEventTap keystroke monitoring.
 ```
+
+## Official Website & Legal Documentation
+
+- **Official Website:** [https://www.crispvanelabs.com/](https://www.crispvanelabs.com/)

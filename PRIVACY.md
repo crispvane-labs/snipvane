@@ -58,3 +58,7 @@ All platforms launch directly into offline local mode without requiring an accou
 - **In-App Deletion:** Select **Settings -> Account & Google Drive Sync -> Delete Account & Synced Data** inside any client to delete every Google Drive `appDataFolder` sync file, revoke the Google OAuth token, and wipe local vault/keychain storage.
 - **Standalone Web Deletion:** Follow the no-login instructions in [web/account-deletion/index.html](web/account-deletion/index.html) (or Google Drive Settings -> Manage Apps -> Delete hidden app data).
 - **Support & Privacy Inquiries:** Use the official support contact listed on the relevant App Store, Google Play, or Chrome Web Store listing, or open a channel via https://github.com/crispvane-labs.
+
+## Official Website & Legal Documentation
+
+- **Official Website:** [https://www.crispvanelabs.com/](https://www.crispvanelabs.com/)
