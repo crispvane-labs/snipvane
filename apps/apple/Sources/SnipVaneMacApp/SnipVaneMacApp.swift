@@ -180,8 +180,10 @@ struct SnipVaneMacApp: App {
     @StateObject private var expander: GlobalMacExpander
     @StateObject private var folderWatcher: MarkdownFolderWatcher
     @StateObject private var appearance: AppAppearanceController
+    @StateObject private var shortcuts: AppShortcutController
     @State private var isMainWindowOpen: Bool = false
     @State private var isHelpLegalPresented: Bool = false
+    @State private var isShortcutSettingsPresented: Bool = false
     @State private var helpLegalTab: HelpLegalTab = .help
 
     init() {
@@ -209,6 +211,7 @@ struct SnipVaneMacApp: App {
             model.reloadFromMarkdownFolder()
         })
         _appearance = StateObject(wrappedValue: appearanceController)
+        _shortcuts = StateObject(wrappedValue: AppShortcutController())
     }
 
     var body: some Scene {
@@ -218,7 +221,9 @@ struct SnipVaneMacApp: App {
                 expander: expander,
                 folderWatcher: folderWatcher,
                 appearance: appearance,
+                shortcuts: shortcuts,
                 isHelpLegalPresented: $isHelpLegalPresented,
+                isShortcutSettingsPresented: $isShortcutSettingsPresented,
                 helpLegalTab: $helpLegalTab
             )
             .preferredColorScheme(appearance.preference.preferredColorScheme)
@@ -241,18 +246,26 @@ struct SnipVaneMacApp: App {
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About SnipVane") { showHelp(.about) }
+                    .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .openAbout))
             }
             CommandGroup(replacing: .appSettings) {}
             // One window is enough: a second would show the same snippets and open every sheet and alert twice.
             CommandGroup(replacing: .newItem) {
                 Button("Show SnipVane Window") { showMainWindow() }
-                    .keyboardShortcut("n", modifiers: .command)
+                    .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .showMainWindow))
             }
             CommandMenu("Settings") {
+                Button("Shortcut Keys…") {
+                    showShortcutSettings()
+                }
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .openShortcutKeysSettings))
+
+                Divider()
+
                 Button("Switch Light/Dark modes") {
                     appearance.toggleLightDarkMode()
                 }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .switchLightDarkModes))
 
                 Divider()
 
@@ -275,10 +288,15 @@ struct SnipVaneMacApp: App {
                 }
             }
             CommandGroup(replacing: .help) {
+                Button("Shortcut Keys") { showHelp(.shortcuts) }
+                    .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .openShortcutKeysGuide))
+                Divider()
                 Button("SnipVane Help & Macros") { showHelp(.help) }
-                    .keyboardShortcut("?", modifiers: .command)
+                    .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .openHelpAndMacros))
                 Button("Privacy & Security Notice") { showHelp(.privacy) }
+                    .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .openPrivacyAndSecurity))
                 Button("Legal, Trademark & Licenses") { showHelp(.legal) }
+                    .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .openLegalAndLicenses))
             }
         }
 
@@ -316,15 +334,21 @@ struct SnipVaneMacApp: App {
                 Button("Quit SnipVane") {
                     NSApplication.shared.terminate(nil)
                 }
-                .keyboardShortcut("q")
             }
             .padding(6)
         }
     }
 
     private func showHelp(_ tab: HelpLegalTab) {
+        isShortcutSettingsPresented = false
         helpLegalTab = tab
         isHelpLegalPresented = true
+        showMainWindow()
+    }
+
+    private func showShortcutSettings() {
+        isHelpLegalPresented = false
+        isShortcutSettingsPresented = true
         showMainWindow()
     }
 
@@ -355,7 +379,9 @@ private struct SnipVaneMainView: View {
     @ObservedObject var expander: GlobalMacExpander
     @ObservedObject var folderWatcher: MarkdownFolderWatcher
     @ObservedObject var appearance: AppAppearanceController
+    @ObservedObject var shortcuts: AppShortcutController
     @Binding var isHelpLegalPresented: Bool
+    @Binding var isShortcutSettingsPresented: Bool
     @Binding var helpLegalTab: HelpLegalTab
     @FocusState private var focusedField: MainFocusField?
     @State private var searchQuery: String = ""
@@ -423,10 +449,17 @@ private struct SnipVaneMainView: View {
         SnipVaneMonochromePalette(colorScheme: colorScheme)
     }
 
+    private var searchPlaceholderText: String {
+        if let shortcut = shortcuts.shortcut(for: .focusSearch) {
+            return "Search snippets… (AND, OR, -, \"phrase\", tag:, match: — \(shortcut.displayString))"
+        }
+        return "Search snippets… (AND, OR, -, \"phrase\", tag:, match:)"
+    }
+
     private var searchBarSection: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                TextField("Search snippets… (AND, OR, -, \"phrase\", tag:, match: — ⌘F)", text: $searchQuery)
+                TextField(searchPlaceholderText, text: $searchQuery)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
@@ -590,11 +623,12 @@ private struct SnipVaneMainView: View {
                     expander.setPaused(!expander.isPaused)
                 }
                 .buttonStyle(.bordered)
-                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .pauseOrResumeExpansion))
                 Button("Refresh") {
                     expander.refreshSystemStatus()
                 }
                 .buttonStyle(.bordered)
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .refreshSystemStatus))
 #endif
                 Button {
                     helpLegalTab = .help
@@ -866,6 +900,17 @@ private struct SnipVaneMainView: View {
                                 }
                             }
 
+                            HStack {
+                                Text("Shortcut Keys")
+                                    .font(.callout)
+                                    .foregroundStyle(palette.ink)
+                                Spacer()
+                                Button("Customize…") {
+                                    isShortcutSettingsPresented = true
+                                }
+                                .buttonStyle(.bordered)
+                            }
+
                             Toggle("Launch SnipVane at Login", isOn: Binding(
                                 get: { launchAtLoginEnabled },
                                 set: { updateLaunchAtLogin($0) }
@@ -928,9 +973,31 @@ private struct SnipVaneMainView: View {
         .background {
             Group {
                 Button("") { focusedField = .trigger }
-                    .keyboardShortcut("n", modifiers: .command)
+                    .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .focusNewSnippetTrigger))
                 Button("") { focusedField = .search }
-                    .keyboardShortcut("f", modifiers: .command)
+                    .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .focusSearch))
+                Button("") { searchQuery = "" }
+                    .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .clearSearch))
+                Button("") { isSearchOperatorsPopoverPresented.toggle() }
+                    .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .toggleMasterSearchOperators))
+                Button("") {
+                    model.saveDraftSnippet()
+                    testEngine.loadEntries(model.entries)
+                }
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .saveOrUpdateSnippet))
+                Button("") {
+                    testPadText = ""
+                    testEngine.resetContext()
+                }
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .clearLiveTestPad))
+                Button("") { chooseSnippetsFolder() }
+                    .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .changeSnippetsFolder))
+                Button("") {
+                    if let url = model.markdownStore?.folderURL, FileManager.default.fileExists(atPath: url.path) {
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
+                }
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .revealSnippetsFolder))
             }
             .opacity(0)
             .allowsHitTesting(false)
@@ -939,8 +1006,20 @@ private struct SnipVaneMainView: View {
             HelpAndLegalView(
                 model: model,
                 expander: expander,
+                shortcuts: shortcuts,
                 selectedTab: $helpLegalTab,
+                onOpenShortcutSettings: {
+                    isHelpLegalPresented = false
+                    isShortcutSettingsPresented = true
+                },
                 onDismiss: { isHelpLegalPresented = false }
+            )
+            .preferredColorScheme(appearance.preference.preferredColorScheme)
+        }
+        .sheet(isPresented: $isShortcutSettingsPresented) {
+            ShortcutKeysSettingsView(
+                shortcuts: shortcuts,
+                onDismiss: { isShortcutSettingsPresented = false }
             )
             .preferredColorScheme(appearance.preference.preferredColorScheme)
         }

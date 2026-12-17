@@ -6,6 +6,7 @@ import TextExpanderAppleUI
 
 public enum HelpLegalTab: String, CaseIterable, Identifiable {
     case help = "Help & Macros"
+    case shortcuts = "Shortcut Keys"
     case privacy = "Privacy & Security"
     case legal = "Legal & Licenses"
     case about = "About"
@@ -360,7 +361,9 @@ public struct HelpAndLegalView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var model: AppleVaultViewModel
     @ObservedObject var expander: GlobalMacExpander
+    @ObservedObject var shortcuts: AppShortcutController
     @Binding var selectedTab: HelpLegalTab
+    let onOpenShortcutSettings: () -> Void
     let onDismiss: () -> Void
 
     @State private var copiedNotice: String = ""
@@ -395,6 +398,10 @@ public struct HelpAndLegalView: View {
                 helpTab
                     .tabItem { Label("Help & Macros", systemImage: "questionmark.circle") }
                     .tag(HelpLegalTab.help)
+
+                shortcutKeysTab
+                    .tabItem { Label("Shortcut Keys", systemImage: "keyboard") }
+                    .tag(HelpLegalTab.shortcuts)
 
                 privacyTab
                     .tabItem { Label("Privacy & Security", systemImage: "hand.raised.fill") }
@@ -518,7 +525,7 @@ public struct HelpAndLegalView: View {
                     .padding(6)
                 }
 
-                GroupBox("Master Search Operators & Commands (⌘F)") {
+                GroupBox("Master Search Operators & Commands") {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("SnipVane Search supports full Boolean logic, exact phrases, prefix wildcards, word proximity, tag triage, scoped field filters, date filters, and snippet mode filters—evaluated strictly in memory and never logged to disk.")
                             .font(.callout)
@@ -616,16 +623,15 @@ public struct HelpAndLegalView: View {
 
                 GroupBox("Keyboard Shortcuts & Troubleshooting") {
                     VStack(alignment: .leading, spacing: 6) {
-#if MAC_APP_STORE
-                        Text("• ⌘N — Focus New Snippet trigger field   • ⌘F — Search snippets   • ⌘? — Open Help & Legal")
+                        Text("• Shortcut Keys start unassigned by default on a fresh install. View all app functions alphabetically under Help → Shortcut Keys, or assign custom shortcuts under Settings → Shortcut Keys…")
                             .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+#if MAC_APP_STORE
                         Text("• App Sandbox Folder Access: Use Change Folder… to grant persistent read/write access to any folder on your Mac via macOS Security-Scoped Bookmarks.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
 #else
-                        Text("• ⌘N — Focus New Snippet trigger field   • ⌘F — Search snippets   • ⌘⇧P — Pause / Resume   • ⌘? — Open Help & Legal")
-                            .font(.callout)
                         Text("• Password Protection: SnipVane automatically pauses and clears its volatile buffer whenever macOS Secure Input is active (password fields, Keychain, terminal sudo).")
                             .font(.callout)
                             .foregroundStyle(.secondary)
@@ -693,7 +699,79 @@ public struct HelpAndLegalView: View {
         }
     }
 
-    // MARK: - Tab 2: Privacy & Security
+    // MARK: - Tab 2: Shortcut Keys Guide (Alphabetical)
+
+    private var shortcutKeysTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                GroupBox("Shortcut Keys Guide (Alphabetical)") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .center, spacing: 10) {
+                            Text("All SnipVane functions start with no shortcut keys assigned by default on a fresh install. Assign or change any shortcut anytime in Settings → Shortcut Keys…")
+                                .font(.callout)
+                                .foregroundStyle(palette.secondaryInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button("Customize in Settings…") {
+                                onOpenShortcutSettings()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(palette.accentBlue)
+                        }
+
+                        ForEach(AppShortcutAction.alphabeticalActions) { action in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(action.title)
+                                            .font(.callout.bold())
+                                            .foregroundStyle(palette.ink)
+                                        Text(action.area)
+                                            .font(.caption2)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1)
+                                            .background(palette.surface, in: Capsule())
+                                            .overlay(
+                                                Capsule()
+                                                    .stroke(palette.outline, lineWidth: 1)
+                                            )
+                                            .foregroundStyle(palette.secondaryInk)
+                                    }
+                                    Text(action.summary)
+                                        .font(.caption)
+                                        .foregroundStyle(palette.secondaryInk)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer()
+                                Text(shortcuts.displayText(for: action))
+                                    .font(.system(.caption, design: .monospaced).bold())
+                                    .foregroundStyle(palette.ink)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .frame(minWidth: 94)
+                                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .stroke(palette.outline, lineWidth: 1)
+                                    )
+                            }
+                            .padding(8)
+                            .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(palette.outline, lineWidth: 1)
+                            )
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(6)
+                }
+            }
+            .padding(.trailing, 8)
+        }
+    }
+
+    // MARK: - Tab 3: Privacy & Security
 
     private var privacyTab: some View {
         ScrollView {
